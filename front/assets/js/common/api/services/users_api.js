@@ -112,17 +112,6 @@ export async function deleteUser(userId) {
     return response;
 }
 
-function resolveWorkspaceId(workspaceId) {
-    if (workspaceId) {
-        return workspaceId.toString();
-    }
-
-    const workspaceApi = webconsolejs['common/api/services/workspace_api'];
-    const currentWorkspace = workspaceApi?.getCurrentWorkspace?.();
-    const sessionWorkspaceId = currentWorkspace?.Id ?? currentWorkspace?.id;
-    return sessionWorkspaceId ? sessionWorkspaceId.toString() : '1';
-}
-
 export async function addUserRole(userId, roleData) {
     const { roleType, roleId, workspaceId } = roleData;
 
@@ -135,8 +124,12 @@ export async function addUserRole(userId, roleData) {
     }
 
     if (roleType === 'workspace') {
+        // 부여할 워크스페이스는 호출부(Add Role 모달)에서 반드시 지정 — 헤더 워크스페이스·'1' 로 대체하지 않는다
+        if (!workspaceId) {
+            throw new Error('Workspace is required for a workspace role.');
+        }
         return webconsolejs['common/api/services/workspace_api'].createWorkspaceUserRoleMappingByName(
-            resolveWorkspaceId(workspaceId),
+            workspaceId.toString(),
             roleId,
             userId
         );
