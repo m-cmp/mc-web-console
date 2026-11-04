@@ -132,12 +132,10 @@ const PlatformRoleResolver = {
 };
 
 // 선택된 사용자의 역할 카드 렌더링 (Platform 은 유효 역할 우선)
+// Workspace 카드는 워크스페이스 이름을 그리는 updateWorkspaceInfo() 만 다룬다 (역할 이름으로 덮어쓰지 않도록)
 function renderUserRoles(user) {
-  UIManager.updateRoleLists(
-    PlatformRoleResolver.displayRoles(user),
-    user.workspace_roles || user.workspaceRoles || [],
-    user.csp_roles || user.cspRoles || []
-  );
+  UIManager.updateRoleRow('platform', PlatformRoleResolver.displayRoles(user));
+  UIManager.updateRoleRow('csp', user.csp_roles || user.cspRoles || []);
 }
 
 // 선택된 사용자의 유효 Platform Role 을 다시 받아 카드에 반영
@@ -146,7 +144,7 @@ async function refreshSelectedUserPlatformRoles() {
   if (!user) return;
   const loaded = await PlatformRoleResolver.load(user);
   if (loaded && AppState.users.selectedUser && AppState.users.selectedUser.id === user.id) {
-    renderUserRoles(AppState.users.selectedUser);
+    UIManager.updateRoleRow('platform', PlatformRoleResolver.displayRoles(AppState.users.selectedUser));
   }
 }
 
@@ -1092,7 +1090,8 @@ async function getSelectedUserData(userID) {
     renderUserRoles(user);
     refreshSelectedUserPlatformRoles();
     
-    // Workspace 정보 로드 (getUserWorkspacesByUserID API 호출)
+    // Workspace 정보 로드 (getUserWorkspacesByUserID API 호출) — 응답 전까지 이전 사용자 값이 남지 않도록 비운다
+    updateWorkspaceInfo([]);
     try {
       const workspaceData = await webconsolejs["common/api/services/users_api"].getUserWorkspacesByUserID(userID);
       
