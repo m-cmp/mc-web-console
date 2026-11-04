@@ -71,6 +71,17 @@ export async function getUserWorkspacesByUserID(userId) {
     return response.data.responseData;
 }
 
+// 사용자의 워크스페이스-역할 매핑 (워크스페이스별 역할, 직접 부여분)
+// 응답 항목: { user_id, workspace_id, workspace_name, role_id, role_name, ... }
+export async function getUserWorkspaceRolesByUserID(userId) {
+    const controller = "/api/mc-iam-manager/getUserWorkspaceAndWorkspaceRolesByUserID";
+    const data = {
+        pathParams: { "userId": userId.toString() },
+    };
+    const response = await webconsolejs["common/api/http"].commonAPIPost(controller, data);
+    return response.data.responseData;
+}
+
 // 사용자 유효 Platform Role (직접 부여 + 그룹 상속)
 // 응답 항목: { role_id, role_name, description, source: "direct" | "group:<groupName>" }
 export async function getUserEffectivePlatformRoles(userId, options = {}) {
@@ -147,6 +158,20 @@ export async function removeUserRole(userId, roleId) {
             userId: userId.toString(),
             roleId: roleId.toString(),
             roleType: "platform"
+        }
+    };
+    const response = await webconsolejs["common/api/http"].commonAPIPost(controller, data);
+    return response;
+}
+
+// 특정 워크스페이스에서 사용자의 역할 하나를 제거 (다른 워크스페이스의 같은 역할은 유지)
+export async function removeUserWorkspaceRole(userId, workspaceId, roleId) {
+    const controller = "/api/mc-iam-manager/removeWorkspaceRole";
+    const data = {
+        request: {
+            userId: userId.toString(),
+            workspaceId: workspaceId.toString(),
+            roleId: roleId.toString()
         }
     };
     const response = await webconsolejs["common/api/http"].commonAPIPost(controller, data);

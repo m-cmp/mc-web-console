@@ -24,6 +24,7 @@ const AppState = {
   users: {
     list: [],
     selectedUser: null,
+    workspaceRoles: [], // 선택된 사용자의 Workspace 카드 행 (워크스페이스, 역할)
     isLoading: false,
     error: null
   },
@@ -867,13 +868,7 @@ window.submitUserRoleMapping = async function() {
     }
 
     if (roleType === 'workspace') {
-      try {
-        const workspaceData = await webconsolejs['common/api/services/users_api']
-          .getUserWorkspacesByUserID(selectedUserId);
-        updateWorkspaceInfo(workspaceData);
-      } catch (workspaceError) {
-        console.error('Failed to refresh workspace information:', workspaceError);
-      }
+      await loadWorkspaceRoleCard(selectedUserId);
     }
 
   } catch (error) {
@@ -928,31 +923,27 @@ window.removeUserRole = async function(roleId) {
   }
 };
 
-// Workspace 제거 함수
-window.removeUserWorkspace = async function(workspaceId) {
+// Workspace 역할 제거 — 해당 워크스페이스의 (사용자, 역할) 매핑 하나만 제거
+window.removeUserWorkspaceRole = async function(workspaceId, roleId) {
   if (!AppState.users.selectedUser) {
     Utils.showAlert('Please select a user.');
     return;
   }
+  const userId = AppState.users.selectedUser.id;
+  const entry = AppState.users.workspaceRoles.find(
+    (r) => String(r.workspaceId) === String(workspaceId) && String(r.roleId) === String(roleId)
+  );
+  const label = entry ? `role "${entry.roleName}" in workspace "${entry.workspaceName}"` : 'this workspace role';
 
-  if (confirm('Are you sure you want to remove this workspace?')) {
-    try {
-      // TODO: Workspace 제거 API 호출 (API가 구현되면 추가)
-      // await webconsolejs["common/api/services/users_api"].removeUserWorkspace(
-      //   AppState.users.selectedUser.id, 
-      //   workspaceId
-      // );
-      
-      Utils.showAlert('Workspace removed successfully.');
-      
-      // Workspace 정보 새로고침
-      const workspaceData = await webconsolejs["common/api/services/users_api"].getUserWorkspacesByUserID(AppState.users.selectedUser.id);
-      updateWorkspaceInfo(workspaceData);
-      
-    } catch (error) {
-      console.error('Error removing workspace:', error);
-      Utils.showAlert('An error occurred while removing workspace.');
-    }
+  if (!confirm(`Are you sure you want to remove ${label}?`)) return;
+
+  try {
+    await webconsolejs["common/api/services/users_api"].removeUserWorkspaceRole(userId, workspaceId, roleId);
+    // Workspace 카드만 갱신 (Platform 카드는 건드리지 않는다)
+    await loadWorkspaceRoleCard(userId);
+  } catch (error) {
+    console.error('Error removing workspace role:', error);
+    alert('Failed to remove workspace role: ' + (error.message || 'Unknown error'));
   }
 };
 
@@ -1090,18 +1081,9 @@ async function getSelectedUserData(userID) {
     renderUserRoles(user);
     refreshSelectedUserPlatformRoles();
     
-    // Workspace 정보 로드 (getUserWorkspacesByUserID API 호출) — 응답 전까지 이전 사용자 값이 남지 않도록 비운다
+    // Workspace 카드 로드 (워크스페이스별 역할) — 응답 전까지 이전 사용자 값이 남지 않도록 비운다
     updateWorkspaceInfo([]);
-    try {
-      const workspaceData = await webconsolejs["common/api/services/users_api"].getUserWorkspacesByUserID(userID);
-      
-      // Workspace 정보를 테이블에 업데이트
-      updateWorkspaceInfo(workspaceData);
-    } catch (workspaceError) {
-      console.error("Failed to load workspace information:", workspaceError);
-      // Workspace 정보 로드 실패 시 빈 배열로 설정
-      updateWorkspaceInfo([]);
-    }
+    await loadWorkspaceRoleCard(userID);
     // 그룹 정보 로드
     try {
       await loadUserGroups(userID);
@@ -1123,70 +1105,98 @@ function setUserInfoData(userData) {
   }
 }
 
-// Workspace 정보를 테이블에 업데이트하는 함수
-function updateWorkspaceInfo(workspaceData) {
+// Workspace 카드 데이터 로드: (워크스페이스, 역할) 쌍 + 워크스페이스 설명
+// 쌍은 IAM getUserWorkspaceAndWorkspaceRolesByUserID 한 번으로 받고, 설명은 사용자 워크스페이스 목록에서 붙인다.
+async function loadWorkspaceRoleCard(userId) {
+  const usersApi = webconsolejs["common/api/services/users_api"];
+  try {
+    const [pairs, workspaces] = await Promise.all([
+      usersApi.getUserWorkspaceRolesByUserID(userId),
+      usersApi.getUserWorkspacesByUserID(userId).catch((error) => {
+        console.warn('Failed to load workspace descriptions:', error);
+        return [];
+      })
+    ]);
+    // 응답이 오는 동안 다른 사용자를 선택했으면 그리지 않는다
+    if (!AppState.users.selectedUser || String(AppState.users.selectedUser.id) !== String(userId)) return;
+
+    const descriptions = new Map((Array.isArray(workspaces) ? workspaces : []).map((ws) => [String(ws.id), ws.description || '']));
+    // IAM 은 사용자가 한 워크스페이스에 역할이 여러 개면 같은 쌍을 중복해서 돌려준다 → (워크스페이스, 역할) 기준으로 한 번만
+    const seen = new Set();
+    const uniquePairs = (Array.isArray(pairs) ? pairs : []).filter((item) => {
+      const key = `${item.workspace_id}:${item.role_id}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    const rows = uniquePairs.map((item) => ({
+      workspaceId: item.workspace_id,
+      workspaceName: item.workspace_name || String(item.workspace_id),
+      roleId: item.role_id,
+      roleName: item.role_name || String(item.role_id),
+      description: descriptions.get(String(item.workspace_id)) || ''
+    })).sort((a, b) => a.workspaceName.localeCompare(b.workspaceName) || a.roleName.localeCompare(b.roleName));
+    updateWorkspaceInfo(rows);
+  } catch (error) {
+    console.error('Failed to load workspace roles:', error);
+    if (AppState.users.selectedUser && String(AppState.users.selectedUser.id) === String(userId)) {
+      updateWorkspaceInfo([]);
+    }
+  }
+}
+
+// Workspace 카드 렌더링 — 한 줄 = (워크스페이스, 역할) 하나. Name / Description / Actions 세 칸을 줄 단위로 맞춘다.
+function updateWorkspaceInfo(rows) {
   const namesElement = document.getElementById('workspace-roles-names');
   const descriptionsElement = document.getElementById('workspace-roles-descriptions');
   const actionsElement = document.getElementById('workspace-roles-actions');
-  
+
   if (!namesElement || !descriptionsElement || !actionsElement) {
     console.error("Workspace role elements not found");
     return;
   }
-  
-  if (!workspaceData || workspaceData.length === 0) {
-    // Workspace 정보가 없을 때
+
+  AppState.users.workspaceRoles = Array.isArray(rows) ? rows : [];
+  const addButton = `
+    <button class="btn btn-outline-primary btn-sm" onclick="openAddUserRoleModal('workspace')" title="Add Workspace role">
+      <svg xmlns="http://www.w3.org/2000/svg" class="icon" width="16" height="16" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
+        <path stroke="none" d="M0 0h24v24H0z" fill="none"></path>
+        <path d="M12 5l0 14"></path>
+        <path d="M5 12l14 0"></path>
+      </svg>
+    </button>`;
+
+  if (AppState.users.workspaceRoles.length === 0) {
     namesElement.innerHTML = '<span class="text-muted">-</span>';
     descriptionsElement.innerHTML = '<span class="text-muted">-</span>';
-    actionsElement.innerHTML = `
-      <div class="btn-list justify-content-center">
-        <button class="btn btn-outline-primary btn-sm" onclick="openAddUserRoleModal('workspace')" title="Add Workspace role">
-          <svg xmlns="http://www.w3.org/2000/svg" class="icon" width="16" height="16" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
-            <path stroke="none" d="M0 0h24v24H0z" fill="none"></path>
-            <path d="M12 5l0 14"></path>
-            <path d="M5 12l14 0"></path>
-          </svg>
-        </button>
-      </div>
-    `;
-  } else {
-    // Workspace 정보가 있을 때
-    // API 응답 구조에 따라 필드명 조정 (예상: name, description, id 등)
-    namesElement.innerHTML = workspaceData.map(workspace => 
-      `<span class="role-name">${workspace.name || workspace.workspaceName || workspace.id || 'Unknown'}</span>`
-    ).join('<br>');
-    
-    descriptionsElement.innerHTML = workspaceData.map(workspace => 
-      `<span class="role-description">${workspace.description || workspace.workspaceDescription || 'No description'}</span>`
-    ).join('<br>');
-    
-    // Actions 컬럼 (삭제 버튼들 + 추가 버튼)
-    const removeButtons = workspaceData.map(workspace => `
-      <button class="btn btn-outline-danger btn-sm" onclick="removeUserWorkspace('${workspace.id || workspace.workspaceId}')" title="Remove workspace">
-        <svg xmlns="http://www.w3.org/2000/svg" class="icon" width="16" height="16" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
-          <path stroke="none" d="M0 0h24v24H0z" fill="none"></path>
-          <path d="M4 7l16 0"></path>
-          <path d="M10 11l0 6"></path>
-          <path d="M14 11l0 6"></path>
-          <path d="M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12"></path>
-          <path d="M9 7v-3a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v3"></path>
-        </svg>
-      </button>
-    `).join('');
-    
-    actionsElement.innerHTML = `
-      <div class="btn-list justify-content-center">
-        ${removeButtons}
-        <button class="btn btn-outline-primary btn-sm" onclick="openAddUserRoleModal('workspace')" title="Add Workspace role">
-          <svg xmlns="http://www.w3.org/2000/svg" class="icon" width="16" height="16" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
-            <path stroke="none" d="M0 0h24v24H0z" fill="none"></path>
-            <path d="M12 5l0 14"></path>
-            <path d="M5 12l14 0"></path>
-          </svg>
-        </button>
-      </div>
-    `;
+    actionsElement.innerHTML = `<div class="btn-list justify-content-center">${addButton}</div>`;
+    return;
   }
+
+  // 세 칸의 같은 줄이 같은 높이를 갖도록 한 줄 고정 높이로 그린다 (긴 이름은 말줄임, 전체는 title 로)
+  const line = (key, content, extraClass = '') =>
+    `<div class="workspace-role-row d-flex align-items-center text-nowrap overflow-hidden ${extraClass}" style="height: 2rem;" data-key="${escapeHtml(key)}">${content}</div>`;
+  const keyOf = (r) => `${r.workspaceId}:${r.roleId}`;
+
+  namesElement.innerHTML = AppState.users.workspaceRoles.map((r) => line(keyOf(r),
+    `<span class="me-2 text-truncate" title="${escapeHtml(r.workspaceName)}">${escapeHtml(r.workspaceName)}</span><span class="badge bg-primary">${escapeHtml(r.roleName)}</span>`
+  )).join('');
+
+  descriptionsElement.innerHTML = AppState.users.workspaceRoles.map((r) => line(keyOf(r),
+    `<span class="text-muted small text-truncate" title="${escapeHtml(r.description || '')}">${escapeHtml(r.description || 'No description')}</span>`
+  )).join('');
+
+  actionsElement.innerHTML = AppState.users.workspaceRoles.map((r) => line(keyOf(r), `
+    <button class="btn btn-outline-danger btn-sm" onclick="removeUserWorkspaceRole('${escapeHtml(r.workspaceId)}', '${escapeHtml(r.roleId)}')" title="Remove ${escapeHtml(r.roleName)} in ${escapeHtml(r.workspaceName)}">
+      <svg xmlns="http://www.w3.org/2000/svg" class="icon" width="16" height="16" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
+        <path stroke="none" d="M0 0h24v24H0z" fill="none"></path>
+        <path d="M4 7l16 0"></path>
+        <path d="M10 11l0 6"></path>
+        <path d="M14 11l0 6"></path>
+        <path d="M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12"></path>
+        <path d="M9 7v-3a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v3"></path>
+      </svg>
+    </button>`, 'justify-content-center')).join('') + `<div class="btn-list justify-content-center mt-1">${addButton}</div>`;
 }
 
 // 이벤트 리스너 설정
