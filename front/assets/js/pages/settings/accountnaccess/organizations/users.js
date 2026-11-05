@@ -161,6 +161,58 @@ function notify(type, message) {
   }
 }
 
+// 공통 확인 모달(#commonDefaultModal)을 Promise 로 감싼다. Confirm → true, Cancel·닫기 → false
+// commonConfirmModal 은 Confirm 버튼에서 'module.func' 문자열을 eval 로 호출하므로, 이 모듈의 export(onCommonConfirm)로 돌려받는다.
+const CONFIRM_MODAL_ID = 'commonDefaultModal';
+let pendingConfirm = null; // { token, resolve }
+let confirmSeq = 0;
+
+function confirmCommon(title, content) {
+  return new Promise((resolve) => {
+    const modalEl = document.getElementById(CONFIRM_MODAL_ID);
+    const modalApi = webconsolejs['partials/layout/modal'];
+    if (!modalEl || !modalApi || typeof modalApi.commonConfirmModal !== 'function') {
+      console.error('Common confirm modal is not available.');
+      resolve(false);
+      return;
+    }
+    if (pendingConfirm) pendingConfirm.resolve(false); // 이전 확인창이 남아 있으면 취소로 정리
+    const token = String(++confirmSeq);
+    let settled = false;
+    const settle = (value) => {
+      if (settled) return;
+      settled = true;
+      if (pendingConfirm && pendingConfirm.token === token) pendingConfirm = null;
+      resolve(value);
+    };
+    pendingConfirm = { token, resolve: settle };
+    // Confirm 버튼 onclick 이 먼저 실행되고(→ true), 그 뒤 닫힘 이벤트가 온다. Cancel·X·ESC 는 닫힘만 온다(→ false)
+    modalEl.addEventListener('hidden.bs.modal', () => settle(false), { once: true });
+    modalApi.commonConfirmModal(CONFIRM_MODAL_ID, title, content,
+      'pages/settings/accountnaccess/organizations/users.onCommonConfirm', token);
+  });
+}
+
+// 공통 확인 모달의 Confirm 버튼이 호출한다 (commonConfirmModal 의 func 인자)
+export function onCommonConfirm(token) {
+  if (pendingConfirm && pendingConfirm.token === String(token)) {
+    pendingConfirm.resolve(true);
+  }
+}
+
+// Bootstrap 모달을 닫고 닫힘 애니메이션이 끝날 때까지 기다린다 (모달 위에 모달을 겹쳐 띄우지 않기 위해)
+function hideModalAndWait(modalEl) {
+  return new Promise((resolve) => {
+    const instance = modalEl && bootstrap.Modal.getInstance(modalEl);
+    if (!instance || !modalEl.classList.contains('show')) {
+      resolve();
+      return;
+    }
+    modalEl.addEventListener('hidden.bs.modal', () => resolve(), { once: true });
+    instance.hide();
+  });
+}
+
 // 유틸리티 함수들
 const Utils = {
   // 화면 메시지는 공통 Toast 로 표시 (type: success | warning | error)
@@ -444,16 +496,6 @@ const UIManager = {
     ];
     
     this.updateRoleTable(allRoles);
-  },
-
-  // 역할 제거 함수
-  removeUserRole(roleId) {
-    if (confirm('Are you sure you want to remove this role?')) {
-      // TODO: API 호출로 역할 제거 구현
-      // users_api.removeUserRole(currentUserId, roleId).then(() => {
-      //   loadUserDetails(currentUserId);
-      // });
-    }
   },
 
   // 역할 테이블 업데이트 (HTML 템플릿 방식)
@@ -905,7 +947,13 @@ window.submitUserRoleMapping = async function() {
     previousRoles = inWorkspace;
     if (previousRoles.length > 0) {
       const names = previousRoles.map((r) => `"${r.roleName}"`).join(', ');
-      if (!confirm(`User already has role ${names} in workspace "${workspaceName}". Replace it with "${roleName}"?`)) {
+      // 모달을 겹치지 않도록 Add Role 모달을 닫고(입력값은 유지) 공통 확인 모달을 띄운다
+      await hideModalAndWait(DOM.addRoleMappingModal);
+      const ok = await confirmCommon('Replace Workspace Role',
+        `User already has role ${names} in workspace "${workspaceName}". Replace it with "${roleName}"?`);
+      if (!ok) {
+        // 취소: 아무 요청도 보내지 않고, 고른 값 그대로 Add Role 모달로 돌아간다
+        bootstrap.Modal.getOrCreateInstance(DOM.addRoleMappingModal).show();
         return;
       }
     }
@@ -998,7 +1046,9 @@ window.removeUserRole = async function(roleId) {
     return;
   }
 
-  if (confirm('Are you sure you want to remove this role?')) {
+  const platformRole = PlatformRoleResolver.displayRoles(AppState.users.selectedUser).find((r) => String(r.id) === String(roleId));
+  const platformLabel = platformRole ? `platform role "${platformRole.name}"` : 'this platform role';
+  if (await confirmCommon('Remove Platform Role', `Are you sure you want to remove ${platformLabel}?`)) {
     try {
       await webconsolejs["common/api/services/users_api"].removeUserRole(
         AppState.users.selectedUser.id, 
@@ -1035,7 +1085,7 @@ window.removeUserWorkspaceRole = async function(workspaceId, roleId) {
   );
   const label = entry ? `role "${entry.roleName}" in workspace "${entry.workspaceName}"` : 'this workspace role';
 
-  if (!confirm(`Are you sure you want to remove ${label}?`)) return;
+  if (!(await confirmCommon('Remove Workspace Role', `Are you sure you want to remove ${label}?`))) return;
 
   try {
     await webconsolejs["common/api/services/users_api"].removeUserWorkspaceRole(userId, workspaceId, roleId);
@@ -1065,7 +1115,7 @@ window.toggleUserStatus = async function() {
     return;
   }
 
-  if (!confirm(`Enable user "${user.userName || user.username || user.id}"?`)) {
+  if (!(await confirmCommon('Enable User', `Enable user "${user.userName || user.username || user.id}"?`))) {
     return;
   }
 
@@ -1142,7 +1192,7 @@ window.deleteUsers = async function() {
     return;
   }
 
-  if (confirm(`Are you sure you want to delete ${checked_array.length} selected users?`)) {
+  if (await confirmCommon('Delete Users', `Are you sure you want to delete ${checked_array.length} selected users?`)) {
     try {
       // 선택된 모든 유저 삭제
       for (const user of checked_array) {
@@ -1598,7 +1648,7 @@ window.submitAssignGroup = async function() {
 window.removeUserGroupById = async function(orgId) {
     if (!AppState.users.selectedUser) return;
 
-    if (!confirm("Are you sure you want to remove this group assignment?")) return;
+    if (!(await confirmCommon('Remove Group', "Are you sure you want to remove this group assignment?"))) return;
 
     try {
         await webconsolejs["common/api/services/groups_api"].removeUserGroup(
