@@ -200,19 +200,6 @@ export function onCommonConfirm(token) {
   }
 }
 
-// Bootstrap 모달을 닫고 닫힘 애니메이션이 끝날 때까지 기다린다 (모달 위에 모달을 겹쳐 띄우지 않기 위해)
-function hideModalAndWait(modalEl) {
-  return new Promise((resolve) => {
-    const instance = modalEl && bootstrap.Modal.getInstance(modalEl);
-    if (!instance || !modalEl.classList.contains('show')) {
-      resolve();
-      return;
-    }
-    modalEl.addEventListener('hidden.bs.modal', () => resolve(), { once: true });
-    instance.hide();
-  });
-}
-
 // 유틸리티 함수들
 const Utils = {
   // 화면 메시지는 공통 Toast 로 표시 (type: success | warning | error)
@@ -928,40 +915,35 @@ window.submitUserRoleMapping = async function() {
   }
 
   // Workspace Role 은 모달에서 고른 워크스페이스에 부여한다 (헤더 워크스페이스·기본값 '1' 사용 안 함)
+  // 한 워크스페이스에 여러 역할을 가질 수 있다(직접 부여 + 그룹). 다른 역할은 추가하고, 같은 역할 재부여만 막는다
+  // (IAM 은 같은 (사용자, 워크스페이스, 역할) 재부여에 PK 충돌 500 을 돌려준다).
   let workspaceId = '';
-  let workspaceName = '';
-  let previousRoles = [];
+  const selectedUserId = AppState.users.selectedUser.id;
   if (roleType === 'workspace') {
     workspaceId = DOM.roleMappingWorkspace?.value || '';
-    workspaceName = DOM.roleMappingWorkspace?.selectedOptions?.[0]?.textContent || workspaceId;
+    const workspaceName = DOM.roleMappingWorkspace?.selectedOptions?.[0]?.textContent || workspaceId;
     if (!workspaceId) {
       notify('warning', 'Please select a workspace.');
       return;
     }
-    // 한 워크스페이스에 역할은 하나 — 이미 있으면 교체할지 묻는다 (Workspace 카드에 불러 둔 행 기준)
-    const inWorkspace = AppState.users.workspaceRoles.filter((r) => String(r.workspaceId) === String(workspaceId));
-    if (inWorkspace.some((r) => String(r.roleId) === String(roleId))) {
+    // 카드가 그려진 뒤 다른 곳에서 바뀌었을 수 있으므로 직전에 다시 조회해 판단한다. 조회 실패 시 카드에 불러 둔 행을 쓴다
+    let current;
+    try {
+      const pairs = await webconsolejs["common/api/services/users_api"].getUserWorkspaceRolesByUserID(selectedUserId);
+      current = dedupeWorkspaceRolePairs(pairs).map((p) => ({ workspaceId: p.workspace_id, roleId: p.role_id }));
+    } catch (error) {
+      console.warn('Failed to refresh workspace roles before assigning, using loaded rows:', error);
+      current = AppState.users.workspaceRoles;
+    }
+    const alreadyHas = current.some((r) =>
+      String(r.workspaceId) === String(workspaceId) && String(r.roleId) === String(roleId));
+    if (alreadyHas) {
       notify('warning', `User already has role "${roleName}" in workspace "${workspaceName}".`);
       return;
     }
-    previousRoles = inWorkspace;
-    if (previousRoles.length > 0) {
-      const names = previousRoles.map((r) => `"${r.roleName}"`).join(', ');
-      // 모달을 겹치지 않도록 Add Role 모달을 닫고(입력값은 유지) 공통 확인 모달을 띄운다
-      await hideModalAndWait(DOM.addRoleMappingModal);
-      const ok = await confirmCommon('Replace Workspace Role',
-        `User already has role ${names} in workspace "${workspaceName}". Replace it with "${roleName}"?`);
-      if (!ok) {
-        // 취소: 아무 요청도 보내지 않고, 고른 값 그대로 Add Role 모달로 돌아간다
-        bootstrap.Modal.getOrCreateInstance(DOM.addRoleMappingModal).show();
-        return;
-      }
-    }
   }
 
-  const selectedUserId = AppState.users.selectedUser.id;
   try {
-    // 새 역할을 먼저 부여한다 — 부여가 실패하면 기존 역할이 그대로 남아 사용자가 역할 없이 남지 않는다
     await UserManager.addUserRole(selectedUserId, {
       roleType: roleType,
       roleId: roleId,
@@ -977,34 +959,7 @@ window.submitUserRoleMapping = async function() {
   if (modal) modal.hide();
   document.getElementById('add-role-mapping-form').reset();
   ModalManager.updateWorkspaceField('');
-
-  let replaceFailed = false;
-  if (roleType === 'workspace' && previousRoles.length > 0) {
-    // 교체: 부여 후 다시 조회해 이전 역할이 아직 남아 있을 때만 제거한다.
-    // IAM 이 같은 워크스페이스 재부여를 "갱신"으로 처리하면 이전 역할은 이미 없으므로 제거 요청을 보내지 않는다.
-    try {
-      const usersApi = webconsolejs["common/api/services/users_api"];
-      const pairs = await usersApi.getUserWorkspaceRolesByUserID(selectedUserId);
-      const remaining = new Set((Array.isArray(pairs) ? pairs : [])
-        .filter((p) => String(p.workspace_id) === String(workspaceId))
-        .map((p) => String(p.role_id)));
-      for (const prev of previousRoles) {
-        if (String(prev.roleId) !== String(roleId) && remaining.has(String(prev.roleId))) {
-          await usersApi.removeUserWorkspaceRole(selectedUserId, workspaceId, prev.roleId);
-        }
-      }
-    } catch (error) {
-      console.error('Error removing previous workspace role:', error);
-      replaceFailed = true;
-      notify('error', `Role "${roleName}" was added, but the previous role in workspace "${workspaceName}" could not be removed.`);
-    }
-  }
-
-  if (!replaceFailed) {
-    notify('success', previousRoles.length > 0
-      ? `Role in workspace "${workspaceName}" replaced with "${roleName}".`
-      : 'Role added successfully.');
-  }
+  notify('success', 'Role added successfully.');
 
   try {
     const userList = await UserManager.loadUsers();
@@ -1256,6 +1211,17 @@ function setUserInfoData(userData) {
   }
 }
 
+// IAM 은 사용자가 한 워크스페이스에 역할이 여러 개면 같은 쌍을 중복해서 돌려준다 → (워크스페이스, 역할) 기준으로 한 번만
+function dedupeWorkspaceRolePairs(pairs) {
+  const seen = new Set();
+  return (Array.isArray(pairs) ? pairs : []).filter((item) => {
+    const key = `${item.workspace_id}:${item.role_id}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 // Workspace 카드 데이터 로드: (워크스페이스, 역할) 쌍 + 워크스페이스 설명
 // 쌍은 IAM getUserWorkspaceAndWorkspaceRolesByUserID 한 번으로 받고, 설명은 사용자 워크스페이스 목록에서 붙인다.
 async function loadWorkspaceRoleCard(userId) {
@@ -1272,15 +1238,7 @@ async function loadWorkspaceRoleCard(userId) {
     if (!AppState.users.selectedUser || String(AppState.users.selectedUser.id) !== String(userId)) return;
 
     const descriptions = new Map((Array.isArray(workspaces) ? workspaces : []).map((ws) => [String(ws.id), ws.description || '']));
-    // IAM 은 사용자가 한 워크스페이스에 역할이 여러 개면 같은 쌍을 중복해서 돌려준다 → (워크스페이스, 역할) 기준으로 한 번만
-    const seen = new Set();
-    const uniquePairs = (Array.isArray(pairs) ? pairs : []).filter((item) => {
-      const key = `${item.workspace_id}:${item.role_id}`;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-    const rows = uniquePairs.map((item) => ({
+    const rows = dedupeWorkspaceRolePairs(pairs).map((item) => ({
       workspaceId: item.workspace_id,
       workspaceName: item.workspace_name || String(item.workspace_id),
       roleId: item.role_id,
