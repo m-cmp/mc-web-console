@@ -77,6 +77,7 @@ var diskTypeTable = []diskTypeInfo{
 // @Produce     json
 // @Param       request body diskLookupReq true "Provider filter (optional)"
 // @Success     200 {object} model.CommonResponse
+// @Failure     503 {object} model.CommonResponse "Token verification unavailable (mc-iam-manager signing keys could not be fetched)"
 // @Router      /api/disklookup [post]
 func DiskLookup(c echo.Context) error {
 	var req diskLookupReq
