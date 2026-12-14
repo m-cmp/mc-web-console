@@ -12,7 +12,7 @@ export class CspCredentialError extends Error {
     super(message);
     this.name = 'CspCredentialError';
     this.status = status;
-    this.code = code; // 'NO_MAPPING' | 'ASSUME_FAILED' | 'NOT_FOUND' | 'BAD_REQUEST' | 'UNKNOWN'
+    this.code = code; // 'NO_MAPPING' | 'ASSUME_FAILED' | 'NOT_FOUND' | 'INVALID_CONFIG' | 'BAD_REQUEST' | 'UNKNOWN'
     this.serverMessage = serverMessage;
   }
 }
@@ -44,6 +44,13 @@ export function toCspCredentialError(err, cspType) {
     return new CspCredentialError(
       'The workspace or user was not found in IAM. Select a workspace and try again.',
       { status, code: 'NOT_FOUND', serverMessage }
+    );
+  }
+  // errorCode 가 있는 400 은 설정·요청 문제다(SAML 클라이언트 누락, region 오류 등). 지원하지 않는 CSP 로 보이지 않게 구분한다
+  if (status === 400 && err?.response?.data?.responseData?.errorCode) {
+    return new CspCredentialError(
+      `Failed to issue temporary credentials for ${csp}${serverMessage ? ': ' + serverMessage : '. Ask an administrator to check the CSP role and IdP settings.'}`,
+      { status, code: 'INVALID_CONFIG', serverMessage }
     );
   }
   if (status === 400) {
