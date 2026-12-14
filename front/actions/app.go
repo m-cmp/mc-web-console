@@ -70,8 +70,9 @@ func App() *echo.Echo {
 		})
 
 		// Page controller for webconsole (wildcard routing)
+		// Every page GET verifies the user token before the menu guard (WEB-BUG-026).
 		pages := app.Group("/webconsole")
-		pages.GET("/*", PageController)
+		pages.GET("/*", PageController, requireVerifiedPage)
 
 		// API proxy (wildcard routing)
 		api := app.Group("/api")

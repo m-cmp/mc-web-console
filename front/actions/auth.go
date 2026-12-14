@@ -5,6 +5,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"time"
 
 	"github.com/labstack/echo-contrib/session"
 	"github.com/labstack/echo/v4"
@@ -84,6 +85,11 @@ func UserLogout(c echo.Context) error {
 	sess, _ := session.Get("mc_web_console", c)
 	sess.Options.MaxAge = -1
 	sess.Save(c.Request(), c.Response())
+
+	// 토큰 쿠키 삭제: 로그아웃 뒤 열려 있던 다른 탭이 남은 RefreshToken으로 다시 로그인되지 않도록
+	for _, name := range []string{"Authorization", "RefreshToken"} {
+		c.SetCookie(&http.Cookie{Name: name, Value: "", Path: "/", MaxAge: -1, Expires: time.Unix(0, 0)})
+	}
 
 	// 로그아웃 페이지는 레이아웃 없이 렌더링
 	return RenderWithoutLayout(c, http.StatusOK, "pages/auth/logout.html", nil)

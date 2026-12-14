@@ -17,7 +17,14 @@ func PageController(c echo.Context) error {
 	trimmed := strings.TrimSuffix(strings.TrimPrefix(path, "/webconsole"), "/")
 
 	// 사용자 메뉴에 없는 메뉴 화면은 URL 직접 입력으로도 열지 않는다
-	if target := menuAccessRedirect(c, path); target != "" {
+	target, outcome := menuAccess(c, path)
+	switch outcome {
+	case pageRefresh: // 메뉴 조회 401 뒤 재확인도 401
+		return renderSessionRefresh(c)
+	case pageCanceled:
+		return nil
+	}
+	if target != "" {
 		return c.Redirect(http.StatusSeeOther, target)
 	}
 

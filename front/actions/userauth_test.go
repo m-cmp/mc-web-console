@@ -181,7 +181,7 @@ func TestProtectedRoutesTokenMatrix(t *testing.T) {
 		name, cookie string
 		want         int
 	}{
-		{"none", "", http.StatusSeeOther}, // 전역 IsTokenExistMiddleware가 먼저 리다이렉트한다
+		{"none", "", http.StatusUnauthorized}, // 전역 IsTokenExistMiddleware가 먼저 JSON 401로 응답한다
 		{"invalid", "invalid-token", http.StatusUnauthorized},
 		{"expired", "expired-token", http.StatusUnauthorized},
 		{"valid", "valid-token", http.StatusOK},
