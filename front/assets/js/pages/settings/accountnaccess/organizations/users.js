@@ -16,7 +16,9 @@ const DOM = {
   addUserModal: document.getElementById('add-user-modal'),
   addRoleMappingModal: document.getElementById('add-role-mapping-modal'),
   roleMappingType: document.getElementById('role-mapping-type'),
-  roleMappingRole: document.getElementById('role-mapping-role')
+  roleMappingRole: document.getElementById('role-mapping-role'),
+  roleMappingWorkspaceGroup: document.getElementById('role-mapping-workspace-group'),
+  roleMappingWorkspace: document.getElementById('role-mapping-workspace')
 };
 
 // 중앙화된 상태 관리 객체
@@ -24,6 +26,7 @@ const AppState = {
   users: {
     list: [],
     selectedUser: null,
+    workspaceRoles: [], // 선택된 사용자의 Workspace 카드 행 (워크스페이스, 역할)
     isLoading: false,
     error: null
   },
@@ -132,12 +135,10 @@ const PlatformRoleResolver = {
 };
 
 // 선택된 사용자의 역할 카드 렌더링 (Platform 은 유효 역할 우선)
+// Workspace 카드는 워크스페이스 이름을 그리는 updateWorkspaceInfo() 만 다룬다 (역할 이름으로 덮어쓰지 않도록)
 function renderUserRoles(user) {
-  UIManager.updateRoleLists(
-    PlatformRoleResolver.displayRoles(user),
-    user.workspace_roles || user.workspaceRoles || [],
-    user.csp_roles || user.cspRoles || []
-  );
+  UIManager.updateRoleRow('platform', PlatformRoleResolver.displayRoles(user));
+  UIManager.updateRoleRow('csp', user.csp_roles || user.cspRoles || []);
 }
 
 // 선택된 사용자의 유효 Platform Role 을 다시 받아 카드에 반영
@@ -146,14 +147,64 @@ async function refreshSelectedUserPlatformRoles() {
   if (!user) return;
   const loaded = await PlatformRoleResolver.load(user);
   if (loaded && AppState.users.selectedUser && AppState.users.selectedUser.id === user.id) {
-    renderUserRoles(AppState.users.selectedUser);
+    UIManager.updateRoleRow('platform', PlatformRoleResolver.displayRoles(AppState.users.selectedUser));
+  }
+}
+
+// 공통 Toast 로 메시지 표시. type: 'success'(완료) | 'warning'(입력 확인) | 'error'(실패)
+function notify(type, message) {
+  const toast = webconsolejs["common/utils/toast"];
+  if (toast && typeof toast.showToast === 'function') {
+    toast.showToast(type, message);
+  } else {
+    console.warn(`[${type}] ${message}`);
+  }
+}
+
+// 공통 확인 모달(#commonDefaultModal)을 Promise 로 감싼다. Confirm → true, Cancel·닫기 → false
+// commonConfirmModal 은 Confirm 버튼에서 'module.func' 문자열을 eval 로 호출하므로, 이 모듈의 export(onCommonConfirm)로 돌려받는다.
+const CONFIRM_MODAL_ID = 'commonDefaultModal';
+let pendingConfirm = null; // { token, resolve }
+let confirmSeq = 0;
+
+function confirmCommon(title, content) {
+  return new Promise((resolve) => {
+    const modalEl = document.getElementById(CONFIRM_MODAL_ID);
+    const modalApi = webconsolejs['partials/layout/modal'];
+    if (!modalEl || !modalApi || typeof modalApi.commonConfirmModal !== 'function') {
+      console.error('Common confirm modal is not available.');
+      resolve(false);
+      return;
+    }
+    if (pendingConfirm) pendingConfirm.resolve(false); // 이전 확인창이 남아 있으면 취소로 정리
+    const token = String(++confirmSeq);
+    let settled = false;
+    const settle = (value) => {
+      if (settled) return;
+      settled = true;
+      if (pendingConfirm && pendingConfirm.token === token) pendingConfirm = null;
+      resolve(value);
+    };
+    pendingConfirm = { token, resolve: settle };
+    // Confirm 버튼 onclick 이 먼저 실행되고(→ true), 그 뒤 닫힘 이벤트가 온다. Cancel·X·ESC 는 닫힘만 온다(→ false)
+    modalEl.addEventListener('hidden.bs.modal', () => settle(false), { once: true });
+    modalApi.commonConfirmModal(CONFIRM_MODAL_ID, title, content,
+      'pages/settings/accountnaccess/organizations/users.onCommonConfirm', token);
+  });
+}
+
+// 공통 확인 모달의 Confirm 버튼이 호출한다 (commonConfirmModal 의 func 인자)
+export function onCommonConfirm(token) {
+  if (pendingConfirm && pendingConfirm.token === String(token)) {
+    pendingConfirm.resolve(true);
   }
 }
 
 // 유틸리티 함수들
 const Utils = {
-  showAlert(message, type = 'info') {
-    // Bootstrap alert 또는 toast 메시지 표시
+  // 화면 메시지는 공통 Toast 로 표시 (type: success | warning | error)
+  showAlert(message, type = 'warning') {
+    notify(type, message);
   },
   
   formatDate(dateString) {
@@ -177,7 +228,7 @@ const Utils = {
 const ErrorHandler = {
   handle(error, context = '') {
     console.error(`Error in ${context}:`, error);
-    Utils.showAlert(`Error: ${error.message}`, 'error');
+    notify('error', `Error: ${error.message}`);
   },
   
   wrapAsync(asyncFn, context) {
@@ -434,16 +485,6 @@ const UIManager = {
     this.updateRoleTable(allRoles);
   },
 
-  // 역할 제거 함수
-  removeUserRole(roleId) {
-    if (confirm('Are you sure you want to remove this role?')) {
-      // TODO: API 호출로 역할 제거 구현
-      // users_api.removeUserRole(currentUserId, roleId).then(() => {
-      //   loadUserDetails(currentUserId);
-      // });
-    }
-  },
-
   // 역할 테이블 업데이트 (HTML 템플릿 방식)
   updateRoleTable(roles) {
     // 역할을 타입별로 분류
@@ -689,6 +730,41 @@ const ModalManager = {
     if (DOM.roleMappingType) {
       DOM.roleMappingType.value = roleType;
       this.loadRolesByType(roleType);
+      this.updateWorkspaceField(roleType);
+    }
+  },
+
+  // Workspace Role 일 때만 Workspace 선택을 보이고 목록을 채운다 (헤더의 현재 워크스페이스를 기본 선택)
+  async updateWorkspaceField(roleType) {
+    if (!DOM.roleMappingWorkspaceGroup || !DOM.roleMappingWorkspace) return;
+    const isWorkspace = roleType === 'workspace';
+    DOM.roleMappingWorkspaceGroup.classList.toggle('d-none', !isWorkspace);
+    DOM.roleMappingWorkspace.required = isWorkspace;
+    if (!isWorkspace) {
+      DOM.roleMappingWorkspace.value = '';
+      return;
+    }
+    const workspaceApi = webconsolejs['common/api/services/workspace_api'];
+    try {
+      const workspaces = await workspaceApi.getAllWorksaceList();
+      const current = workspaceApi.getCurrentWorkspace?.();
+      const currentId = current?.Id ?? current?.id;
+      DOM.roleMappingWorkspace.innerHTML = '<option value="">Select workspace</option>';
+      (Array.isArray(workspaces) ? workspaces : []).forEach((ws) => {
+        const id = ws.id ?? ws.ID;
+        if (id === undefined || id === null) return;
+        const option = document.createElement('option');
+        option.value = String(id);
+        option.textContent = ws.name ?? String(id);
+        DOM.roleMappingWorkspace.appendChild(option);
+      });
+      if (currentId !== undefined && currentId !== null &&
+          DOM.roleMappingWorkspace.querySelector(`option[value="${CSS.escape(String(currentId))}"]`)) {
+        DOM.roleMappingWorkspace.value = String(currentId);
+      }
+    } catch (error) {
+      console.error('Failed to load workspace list:', error);
+      notify('error', 'Failed to load workspace list.');
     }
   },
 
@@ -776,13 +852,13 @@ window.deployUser = async function() {
   const errors = UserManager.validateUserData(formData);
   
   if (errors.length > 0) {
-    alert('Validation errors: ' + errors.join(', '));
+    notify('warning', 'Validation errors: ' + errors.join(', '));
     return;
   }
   try {
     const response = await UserManager.createUser(formData);
     
-    alert("User created successfully!");
+    notify('success', "User created successfully!");
     
     // User 목록으로 돌아가기
     window.location.hash = "#index";
@@ -792,7 +868,7 @@ window.deployUser = async function() {
     
   } catch (error) {
     console.error('User creation error:', error);
-    alert('Failed to create user: ' + error.message);
+    notify('error', 'Failed to create user: ' + error.message);
   }
 };
 
@@ -823,70 +899,121 @@ window.createUser = async function() {
   }
 };
 
+function notifyAddRoleError(error) {
+  console.error('Error adding role:', error);
+  const reason = error.response?.data?.responseData?.error || error.message || 'Unknown error';
+  notify('error', 'Failed to add role: ' + reason);
+}
+
+// 모달을 닫고 닫힘 애니메이션이 끝날 때까지 기다린다
+function hideModalAndWait(modalEl) {
+  return new Promise((resolve) => {
+    const modal = modalEl && bootstrap.Modal.getInstance(modalEl);
+    if (!modal || !modalEl.classList.contains('show')) {
+      resolve();
+      return;
+    }
+    modalEl.addEventListener('hidden.bs.modal', () => resolve(), { once: true });
+    modal.hide();
+  });
+}
+
 window.submitUserRoleMapping = async function() {
   if (!AppState.users.selectedUser) {
-    Utils.showAlert('Please select a user.');
+    notify('warning', 'Please select a user.');
     return;
   }
 
   const roleType = DOM.roleMappingType.value;
   const roleId = DOM.roleMappingRole.value;
+  const roleName = DOM.roleMappingRole.selectedOptions?.[0]?.textContent || String(roleId);
 
   if (!roleType || !roleId) {
-    Utils.showAlert('Please select role type and role.');
+    notify('warning', 'Please select role type and role.');
     return;
   }
 
+  // Workspace Role 은 모달에서 고른 워크스페이스에 부여한다 (헤더 워크스페이스·기본값 '1' 사용 안 함)
+  let workspaceId = '';
+  let workspaceName = '';
+  const selectedUserId = AppState.users.selectedUser.id;
+  if (roleType === 'workspace') {
+    workspaceId = DOM.roleMappingWorkspace?.value || '';
+    workspaceName = DOM.roleMappingWorkspace?.selectedOptions?.[0]?.textContent || workspaceId;
+    if (!workspaceId) {
+      notify('warning', 'Please select a workspace.');
+      return;
+    }
+  }
+
+  const roleData = { roleType, roleId, workspaceId };
+  let result;
   try {
-    const workspaceApi = webconsolejs['common/api/services/workspace_api'];
-    const currentWorkspace = workspaceApi?.getCurrentWorkspace?.();
-    const workspaceId = currentWorkspace?.Id ?? currentWorkspace?.id ?? '1';
+    result = await UserManager.addUserRole(selectedUserId, roleData);
+  } catch (error) {
+    // 직접 배정은 워크스페이스당 1개다 (mc-iam-manager 0.7.4). 중복 여부는 IAM 이 409 errorCode 로 알려 준다
+    const conflict = error.response?.status === 409 ? error.response.data?.responseData : null;
+    if (conflict?.errorCode === 'already_assigned') {
+      notify('warning', `User already has role "${roleName}" in workspace "${workspaceName}".`);
+      return;
+    }
+    if (conflict?.errorCode !== 'role_conflict') {
+      notifyAddRoleError(error);
+      return;
+    }
+    // 모달을 겹치지 않도록 Add Role 모달을 닫고(입력값은 유지) 공통 확인 모달을 띄운다
+    await hideModalAndWait(DOM.addRoleMappingModal);
+    const currentRoleName = conflict.currentRole?.roleName || 'another role';
+    const ok = await confirmCommon('Replace Workspace Role',
+      `User already has role "${currentRoleName}" in workspace "${workspaceName}". Replace it with "${roleName}"?`);
+    let replaced = false;
+    if (ok) {
+      try {
+        result = await UserManager.addUserRole(selectedUserId, { ...roleData, replace: true });
+        replaced = true;
+      } catch (replaceError) {
+        notifyAddRoleError(replaceError);
+      }
+    }
+    if (!replaced) {
+      // 취소·실패: 고른 값 그대로 Add Role 모달로 돌아간다
+      bootstrap.Modal.getOrCreateInstance(DOM.addRoleMappingModal).show();
+      return;
+    }
+  }
 
-    await UserManager.addUserRole(AppState.users.selectedUser.id, {
-      roleType: roleType,
-      roleId: roleId,
-      workspaceId: workspaceId.toString()
-    });
+  const modal = bootstrap.Modal.getInstance(DOM.addRoleMappingModal);
+  if (modal) modal.hide();
+  document.getElementById('add-role-mapping-form').reset();
+  ModalManager.updateWorkspaceField('');
+  const body = roleType === 'workspace' ? result : null;
+  notify('success', body?.action === 'replaced'
+    ? `Role in workspace "${workspaceName}" replaced with "${roleName}".`
+    : 'Role added successfully.');
+  (body?.warnings || []).forEach((message) => notify('warning', message));
 
-    const modal = bootstrap.Modal.getInstance(DOM.addRoleMappingModal);
-    if (modal) modal.hide();
-
-    document.getElementById('add-role-mapping-form').reset();
-
-    Utils.showAlert('Role added successfully.');
-
+  try {
     const userList = await UserManager.loadUsers();
     AppState.users.list = userList || [];
-    const selectedUserId = AppState.users.selectedUser.id;
     const updatedUser = AppState.users.list.find((user) => user.id === selectedUserId);
-
-    if (updatedUser) {
+    if (updatedUser && AppState.users.selectedUser && AppState.users.selectedUser.id === selectedUserId) {
       AppState.users.selectedUser = updatedUser;
       renderUserRoles(updatedUser);
       if (roleType === 'platform') {
         await refreshSelectedUserPlatformRoles();
       }
     }
-
     if (roleType === 'workspace') {
-      try {
-        const workspaceData = await webconsolejs['common/api/services/users_api']
-          .getUserWorkspacesByUserID(selectedUserId);
-        updateWorkspaceInfo(workspaceData);
-      } catch (workspaceError) {
-        console.error('Failed to refresh workspace information:', workspaceError);
-      }
+      await loadWorkspaceRoleCard(selectedUserId);
     }
-
   } catch (error) {
-    console.error('Error adding role:', error);
-    Utils.showAlert(error.message || 'Failed to add role.');
+    console.error('Failed to refresh user roles:', error);
   }
 };
 
 window.openAddUserRoleModal = async function(roleType) {
   if (!AppState.users.selectedUser) {
-    Utils.showAlert('Please select a user.');
+    notify('warning', 'Please select a user.');
     return;
   }
 
@@ -901,18 +1028,20 @@ window.openAddUserRoleModal = async function(roleType) {
 
 window.removeUserRole = async function(roleId) {
   if (!AppState.users.selectedUser) {
-    Utils.showAlert('Please select a user.');
+    notify('warning', 'Please select a user.');
     return;
   }
 
-  if (confirm('Are you sure you want to remove this role?')) {
+  const platformRole = PlatformRoleResolver.displayRoles(AppState.users.selectedUser).find((r) => String(r.id) === String(roleId));
+  const platformLabel = platformRole ? `platform role "${platformRole.name}"` : 'this platform role';
+  if (await confirmCommon('Remove Platform Role', `Are you sure you want to remove ${platformLabel}?`)) {
     try {
       await webconsolejs["common/api/services/users_api"].removeUserRole(
         AppState.users.selectedUser.id, 
         roleId
       );
       
-      Utils.showAlert('Role removed successfully.');
+      notify('success', 'Role removed successfully.');
       
       // 유저 상세 정보 새로고침 (목록을 다시 받아 직접 부여 역할 갱신 후 유효 역할 재조회)
       const selectedUserId = AppState.users.selectedUser.id;
@@ -930,31 +1059,28 @@ window.removeUserRole = async function(roleId) {
   }
 };
 
-// Workspace 제거 함수
-window.removeUserWorkspace = async function(workspaceId) {
+// Workspace 역할 제거 — 해당 워크스페이스의 (사용자, 역할) 매핑 하나만 제거
+window.removeUserWorkspaceRole = async function(workspaceId, roleId) {
   if (!AppState.users.selectedUser) {
-    Utils.showAlert('Please select a user.');
+    notify('warning', 'Please select a user.');
     return;
   }
+  const userId = AppState.users.selectedUser.id;
+  const entry = AppState.users.workspaceRoles.find(
+    (r) => String(r.workspaceId) === String(workspaceId) && String(r.roleId) === String(roleId)
+  );
+  const label = entry ? `role "${entry.roleName}" in workspace "${entry.workspaceName}"` : 'this workspace role';
 
-  if (confirm('Are you sure you want to remove this workspace?')) {
-    try {
-      // TODO: Workspace 제거 API 호출 (API가 구현되면 추가)
-      // await webconsolejs["common/api/services/users_api"].removeUserWorkspace(
-      //   AppState.users.selectedUser.id, 
-      //   workspaceId
-      // );
-      
-      Utils.showAlert('Workspace removed successfully.');
-      
-      // Workspace 정보 새로고침
-      const workspaceData = await webconsolejs["common/api/services/users_api"].getUserWorkspacesByUserID(AppState.users.selectedUser.id);
-      updateWorkspaceInfo(workspaceData);
-      
-    } catch (error) {
-      console.error('Error removing workspace:', error);
-      Utils.showAlert('An error occurred while removing workspace.');
-    }
+  if (!(await confirmCommon('Remove Workspace Role', `Are you sure you want to remove ${label}?`))) return;
+
+  try {
+    await webconsolejs["common/api/services/users_api"].removeUserWorkspaceRole(userId, workspaceId, roleId);
+    notify('success', 'Workspace role removed successfully.');
+    // Workspace 카드만 갱신 (Platform 카드는 건드리지 않는다)
+    await loadWorkspaceRoleCard(userId);
+  } catch (error) {
+    console.error('Error removing workspace role:', error);
+    notify('error', 'Failed to remove workspace role: ' + (error.message || 'Unknown error'));
   }
 };
 
@@ -962,7 +1088,7 @@ window.removeUserWorkspace = async function(workspaceId) {
 window.toggleUserStatus = async function() {
   const user = AppState.users.selectedUser;
   if (!user) {
-    alert('Please select a user.');
+    notify('warning', 'Please select a user.');
     return;
   }
 
@@ -971,25 +1097,25 @@ window.toggleUserStatus = async function() {
                   user.status === 'active' || user.Status === 'active';
 
   if (enabled) {
-    alert('Disable is not yet supported.');
+    notify('warning', 'Disable is not yet supported.');
     return;
   }
 
-  if (!confirm(`Enable user "${user.userName || user.username || user.id}"?`)) {
+  if (!(await confirmCommon('Enable User', `Enable user "${user.userName || user.username || user.id}"?`))) {
     return;
   }
 
   try {
     const response = await webconsolejs["common/api/services/users_api"].updateUserStatus(user.id, 'approved');
     if (response && (response.status === 204 || response.status === 200)) {
-      alert('User enabled successfully.');
+      notify('success', 'User enabled successfully.');
       await initUsers();
     } else {
-      alert('Failed to enable user.');
+      notify('error', 'Failed to enable user.');
     }
   } catch (error) {
     console.error('Error toggling user status:', error);
-    alert('An error occurred: ' + error.message);
+    notify('error', 'An error occurred: ' + error.message);
   }
 };
 
@@ -1048,25 +1174,25 @@ function executeWithToast(apiCall, successMessage, errorMessage) {
 window.deleteUsers = async function() {
   
   if (checked_array.length === 0) {
-    alert("Please select users to delete.");
+    notify('warning', "Please select users to delete.");
     return;
   }
 
-  if (confirm(`Are you sure you want to delete ${checked_array.length} selected users?`)) {
+  if (await confirmCommon('Delete Users', `Are you sure you want to delete ${checked_array.length} selected users?`)) {
     try {
       // 선택된 모든 유저 삭제
       for (const user of checked_array) {
         await UserManager.deleteUser(user.id);
       }
       
-      alert("Selected users deleted successfully.");
+      notify('success', "Selected users deleted successfully.");
       
       // 유저 목록 새로고침
       await initUsers();
       
     } catch (error) {
       console.error('Error deleting users:', error);
-      alert('An error occurred while deleting users: ' + error.message);
+      notify('error', 'An error occurred while deleting users: ' + error.message);
     }
   }
 };
@@ -1092,17 +1218,9 @@ async function getSelectedUserData(userID) {
     renderUserRoles(user);
     refreshSelectedUserPlatformRoles();
     
-    // Workspace 정보 로드 (getUserWorkspacesByUserID API 호출)
-    try {
-      const workspaceData = await webconsolejs["common/api/services/users_api"].getUserWorkspacesByUserID(userID);
-      
-      // Workspace 정보를 테이블에 업데이트
-      updateWorkspaceInfo(workspaceData);
-    } catch (workspaceError) {
-      console.error("Failed to load workspace information:", workspaceError);
-      // Workspace 정보 로드 실패 시 빈 배열로 설정
-      updateWorkspaceInfo([]);
-    }
+    // Workspace 카드 로드 (워크스페이스별 역할) — 응답 전까지 이전 사용자 값이 남지 않도록 비운다
+    updateWorkspaceInfo([]);
+    await loadWorkspaceRoleCard(userID);
     // 그룹 정보 로드
     try {
       await loadUserGroups(userID);
@@ -1124,70 +1242,91 @@ function setUserInfoData(userData) {
   }
 }
 
-// Workspace 정보를 테이블에 업데이트하는 함수
-function updateWorkspaceInfo(workspaceData) {
-  const namesElement = document.getElementById('workspace-roles-names');
-  const descriptionsElement = document.getElementById('workspace-roles-descriptions');
-  const actionsElement = document.getElementById('workspace-roles-actions');
-  
-  if (!namesElement || !descriptionsElement || !actionsElement) {
+// IAM 은 사용자가 한 워크스페이스에 역할이 여러 개면 같은 쌍을 중복해서 돌려준다 → (워크스페이스, 역할) 기준으로 한 번만
+function dedupeWorkspaceRolePairs(pairs) {
+  const seen = new Set();
+  return (Array.isArray(pairs) ? pairs : []).filter((item) => {
+    const key = `${item.workspace_id}:${item.role_id}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+// Workspace 카드 데이터 로드: (워크스페이스, 역할) 쌍 + 워크스페이스 설명
+// 쌍은 IAM getUserWorkspaceAndWorkspaceRolesByUserID 한 번으로 받고, 설명은 사용자 워크스페이스 목록에서 붙인다.
+async function loadWorkspaceRoleCard(userId) {
+  const usersApi = webconsolejs["common/api/services/users_api"];
+  try {
+    const [pairs, workspaces] = await Promise.all([
+      usersApi.getUserWorkspaceRolesByUserID(userId),
+      usersApi.getUserWorkspacesByUserID(userId).catch((error) => {
+        console.warn('Failed to load workspace descriptions:', error);
+        return [];
+      })
+    ]);
+    // 응답이 오는 동안 다른 사용자를 선택했으면 그리지 않는다
+    if (!AppState.users.selectedUser || String(AppState.users.selectedUser.id) !== String(userId)) return;
+
+    const descriptions = new Map((Array.isArray(workspaces) ? workspaces : []).map((ws) => [String(ws.id), ws.description || '']));
+    const rows = dedupeWorkspaceRolePairs(pairs).map((item) => ({
+      workspaceId: item.workspace_id,
+      workspaceName: item.workspace_name || String(item.workspace_id),
+      roleId: item.role_id,
+      roleName: item.role_name || String(item.role_id),
+      description: descriptions.get(String(item.workspace_id)) || ''
+    })).sort((a, b) => a.workspaceName.localeCompare(b.workspaceName) || a.roleName.localeCompare(b.roleName));
+    updateWorkspaceInfo(rows);
+  } catch (error) {
+    console.error('Failed to load workspace roles:', error);
+    if (AppState.users.selectedUser && String(AppState.users.selectedUser.id) === String(userId)) {
+      updateWorkspaceInfo([]);
+    }
+  }
+}
+
+// Workspace 카드 렌더링 — 한 줄(<tr>) = (워크스페이스, 역할) 하나. Name / Description / Actions 세 칸이 한 행에 묶여
+// 긴 이름이 줄바꿈돼도 줄이 어긋나지 않는다. Add 버튼은 tfoot 의 #workspace-roles-actions 에 고정.
+function updateWorkspaceInfo(rows) {
+  const tbody = document.getElementById('workspace-roles-rows');
+  if (!tbody) {
     console.error("Workspace role elements not found");
     return;
   }
-  
-  if (!workspaceData || workspaceData.length === 0) {
-    // Workspace 정보가 없을 때
-    namesElement.innerHTML = '<span class="text-muted">-</span>';
-    descriptionsElement.innerHTML = '<span class="text-muted">-</span>';
-    actionsElement.innerHTML = `
-      <div class="btn-list justify-content-center">
-        <button class="btn btn-outline-primary btn-sm" onclick="openAddUserRoleModal('workspace')" title="Add Workspace role">
-          <svg xmlns="http://www.w3.org/2000/svg" class="icon" width="16" height="16" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
-            <path stroke="none" d="M0 0h24v24H0z" fill="none"></path>
-            <path d="M12 5l0 14"></path>
-            <path d="M5 12l14 0"></path>
-          </svg>
-        </button>
-      </div>
-    `;
-  } else {
-    // Workspace 정보가 있을 때
-    // API 응답 구조에 따라 필드명 조정 (예상: name, description, id 등)
-    namesElement.innerHTML = workspaceData.map(workspace => 
-      `<span class="role-name">${workspace.name || workspace.workspaceName || workspace.id || 'Unknown'}</span>`
-    ).join('<br>');
-    
-    descriptionsElement.innerHTML = workspaceData.map(workspace => 
-      `<span class="role-description">${workspace.description || workspace.workspaceDescription || 'No description'}</span>`
-    ).join('<br>');
-    
-    // Actions 컬럼 (삭제 버튼들 + 추가 버튼)
-    const removeButtons = workspaceData.map(workspace => `
-      <button class="btn btn-outline-danger btn-sm" onclick="removeUserWorkspace('${workspace.id || workspace.workspaceId}')" title="Remove workspace">
-        <svg xmlns="http://www.w3.org/2000/svg" class="icon" width="16" height="16" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
-          <path stroke="none" d="M0 0h24v24H0z" fill="none"></path>
-          <path d="M4 7l16 0"></path>
-          <path d="M10 11l0 6"></path>
-          <path d="M14 11l0 6"></path>
-          <path d="M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12"></path>
-          <path d="M9 7v-3a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v3"></path>
-        </svg>
-      </button>
-    `).join('');
-    
-    actionsElement.innerHTML = `
-      <div class="btn-list justify-content-center">
-        ${removeButtons}
-        <button class="btn btn-outline-primary btn-sm" onclick="openAddUserRoleModal('workspace')" title="Add Workspace role">
-          <svg xmlns="http://www.w3.org/2000/svg" class="icon" width="16" height="16" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
-            <path stroke="none" d="M0 0h24v24H0z" fill="none"></path>
-            <path d="M12 5l0 14"></path>
-            <path d="M5 12l14 0"></path>
-          </svg>
-        </button>
-      </div>
-    `;
+
+  AppState.users.workspaceRoles = Array.isArray(rows) ? rows : [];
+
+  if (AppState.users.workspaceRoles.length === 0) {
+    tbody.innerHTML = `
+      <tr>
+        <td class="ps-0"><span class="text-muted">-</span></td>
+        <td><span class="text-muted">-</span></td>
+        <td></td>
+      </tr>`;
+    return;
   }
+
+  const wrap = 'style="overflow-wrap: anywhere; word-break: break-word;"';
+  tbody.innerHTML = AppState.users.workspaceRoles.map((r) => `
+    <tr class="workspace-role-row" data-key="${escapeHtml(`${r.workspaceId}:${r.roleId}`)}">
+      <td class="ps-0" ${wrap}>
+        <span class="workspace-role-workspace me-1" title="${escapeHtml(r.workspaceName)}">${escapeHtml(r.workspaceName)}</span>
+        <span class="workspace-role-role badge bg-blue-lt" ${wrap}>${escapeHtml(r.roleName)}</span>
+      </td>
+      <td class="workspace-role-description text-muted small" ${wrap}>${escapeHtml(r.description || 'No description')}</td>
+      <td class="text-center pe-0">
+        <button class="btn btn-outline-danger btn-sm" onclick="removeUserWorkspaceRole('${escapeHtml(r.workspaceId)}', '${escapeHtml(r.roleId)}')" title="Remove ${escapeHtml(r.roleName)} in ${escapeHtml(r.workspaceName)}">
+          <svg xmlns="http://www.w3.org/2000/svg" class="icon" width="16" height="16" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
+            <path stroke="none" d="M0 0h24v24H0z" fill="none"></path>
+            <path d="M4 7l16 0"></path>
+            <path d="M10 11l0 6"></path>
+            <path d="M14 11l0 6"></path>
+            <path d="M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12"></path>
+            <path d="M9 7v-3a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v3"></path>
+          </svg>
+        </button>
+      </td>
+    </tr>`).join('');
 }
 
 // 이벤트 리스너 설정
@@ -1196,6 +1335,7 @@ function setupEventListeners() {
   if (DOM.roleMappingType) {
     DOM.roleMappingType.addEventListener('change', function() {
       ModalManager.loadRolesByType(this.value);
+      ModalManager.updateWorkspaceField(this.value);
     });
   }
 }
@@ -1242,14 +1382,14 @@ async function createUser() {
     const errors = UserManager.validateUserData(userData);
     
     if (errors.length > 0) {
-      alert('Validation errors: ' + errors.join(', '));
+      notify('warning', 'Validation errors: ' + errors.join(', '));
       return;
     }
     
     const response = await UserManager.createUser(userData);
     
     if (response.status === 200 || response.status === 201) {
-      alert('User created successfully');
+      notify('success', 'User created successfully');
       // 모달 닫기
       const modal = bootstrap.Modal.getInstance(document.getElementById('add-user-modal'));
       if (modal) {
@@ -1258,11 +1398,11 @@ async function createUser() {
       // 사용자 목록 새로고침
       await initUsers();
     } else {
-      alert('Failed to create user: ' + (response.data?.message || 'Unknown error'));
+      notify('error', 'Failed to create user: ' + (response.data?.message || 'Unknown error'));
     }
   } catch (error) {
     console.error('Error creating user:', error);
-    alert('Error creating user: ' + error.message);
+    notify('error', 'Error creating user: ' + error.message);
   }
 }
 
@@ -1273,24 +1413,24 @@ async function deployUser() {
     const errors = UserManager.validateUserData(userData);
     
     if (errors.length > 0) {
-      alert('Validation errors: ' + errors.join(', '));
+      notify('warning', 'Validation errors: ' + errors.join(', '));
       return;
     }
     
     const response = await UserManager.createUser(userData);
     
     if (response.status === 200 || response.status === 201) {
-      alert('User created successfully');
+      notify('success', 'User created successfully');
       // 사용자 목록으로 돌아가기
       goBackToUserList();
       // 사용자 목록 새로고침
       await initUsers();
     } else {
-      alert('Failed to create user: ' + (response.data?.message || 'Unknown error'));
+      notify('error', 'Failed to create user: ' + (response.data?.message || 'Unknown error'));
     }
   } catch (error) {
     console.error('Error creating user:', error);
-    alert('Error creating user: ' + error.message);
+    notify('error', 'Error creating user: ' + error.message);
   }
 }
 
@@ -1312,7 +1452,7 @@ function goBackToUserList() {
 // 비밀번호 재설정 모달 열기
 window.openResetPasswordModal = function() {
   if (!AppState.users.selectedUser) {
-    alert('Please select a user.');
+    notify('warning', 'Please select a user.');
     return;
   }
   const modal = bootstrap.Modal.getOrCreateInstance(document.getElementById('reset-password-modal'));
@@ -1322,7 +1462,7 @@ window.openResetPasswordModal = function() {
 // 비밀번호 재설정 실행
 window.resetUserPassword = async function() {
   if (!AppState.users.selectedUser) {
-    alert('Please select a user.');
+    notify('warning', 'Please select a user.');
     return;
   }
 
@@ -1330,17 +1470,17 @@ window.resetUserPassword = async function() {
   const confirmPassword = document.getElementById('reset-password-confirm').value;
 
   if (!newPassword || newPassword.trim() === '') {
-    alert('Please enter a new password.');
+    notify('warning', 'Please enter a new password.');
     return;
   }
 
   if (newPassword.length < 8) {
-    alert('Password must be at least 8 characters.');
+    notify('warning', 'Password must be at least 8 characters.');
     return;
   }
 
   if (newPassword !== confirmPassword) {
-    alert('Passwords do not match.');
+    notify('warning', 'Passwords do not match.');
     return;
   }
 
@@ -1351,16 +1491,16 @@ window.resetUserPassword = async function() {
     );
 
     if (response && (response.status === 200 || response.status === 204 || response.data?.success)) {
-      alert('Password reset successfully.');
+      notify('success', 'Password reset successfully.');
       const modal = bootstrap.Modal.getInstance(document.getElementById('reset-password-modal'));
       if (modal) modal.hide();
       document.getElementById('reset-password-form').reset();
     } else {
-      alert('Failed to reset password: ' + (response?.data?.message || 'Unknown error'));
+      notify('error', 'Failed to reset password: ' + (response?.data?.message || 'Unknown error'));
     }
   } catch (error) {
     console.error('Error resetting password:', error);
-    alert('Error resetting password: ' + error.message);
+    notify('error', 'Error resetting password: ' + error.message);
   }
 };
 
@@ -1436,7 +1576,7 @@ function renderUserGroupsList(groups) {
 // 사용자에게 그룹 할당
 window.addUserGroup = async function() {
     if (!AppState.users.selectedUser) {
-        alert("Please select a user first.");
+        notify('warning', "Please select a user first.");
         return;
     }
 
@@ -1470,7 +1610,7 @@ window.submitAssignGroup = async function() {
 
     const select = document.getElementById('assign-group-select');
     if (!select || !select.value) {
-        alert("Please select a group.");
+        notify('warning', "Please select a group.");
         return;
     }
 
@@ -1484,12 +1624,12 @@ window.submitAssignGroup = async function() {
         const modal = bootstrap.Modal.getInstance(document.getElementById('assign-group-modal'));
         if (modal) modal.hide();
 
-        alert("Group assigned successfully.");
+        notify('success', "Group assigned successfully.");
         await loadUserGroups(AppState.users.selectedUser.id);
         await refreshSelectedUserPlatformRoles();
     } catch (error) {
         console.error("Error assigning group:", error);
-        alert("Failed to assign group: " + (error.message || "Unknown error"));
+        notify('error', "Failed to assign group: " + (error.message || "Unknown error"));
     }
 };
 
@@ -1497,14 +1637,14 @@ window.submitAssignGroup = async function() {
 window.removeUserGroupById = async function(orgId) {
     if (!AppState.users.selectedUser) return;
 
-    if (!confirm("Are you sure you want to remove this group assignment?")) return;
+    if (!(await confirmCommon('Remove Group', "Are you sure you want to remove this group assignment?"))) return;
 
     try {
         await webconsolejs["common/api/services/groups_api"].removeUserGroup(
             AppState.users.selectedUser.id,
             orgId
         );
-        alert("Group removed successfully.");
+        notify('success', "Group removed successfully.");
         await loadUserGroups(AppState.users.selectedUser.id);
         await refreshSelectedUserPlatformRoles();
     } catch (error) {
@@ -1513,7 +1653,7 @@ window.removeUserGroupById = async function(orgId) {
         if (error.response && error.response.status === 400) {
             await loadUserGroups(AppState.users.selectedUser.id);
         } else {
-            alert("Failed to remove group: " + (error.message || "Unknown error"));
+            notify('error', "Failed to remove group: " + (error.message || "Unknown error"));
         }
     }
 };

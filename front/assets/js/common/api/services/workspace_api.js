@@ -89,6 +89,17 @@ async function getWorkspaceProjectListByUserToken() {
   return response.data.responseData
 }
 
+// IAM listUserWorkspaces 는 한 워크스페이스에 역할이 여러 개면 같은 워크스페이스를 역할 수만큼 돌려준다 → id 기준으로 한 번만
+function dedupeWorkspacesById(list) {
+  const seen = new Set();
+  return (Array.isArray(list) ? list : []).filter((ws) => {
+    const key = String(ws?.id ?? ws?.ID ?? '');
+    if (!key || seen.has(key)) return !key; // id 가 없는 항목은 그대로 둔다
+    seen.add(key);
+    return true;
+  });
+}
+
 ///////////////////////////////////////
 // forceRefresh: 세션 캐시를 무시하고 다시 조회한다(navbar refresh 버튼).
 // 로그인 이후 추가·매핑된 workspace/project는 캐시에 없으므로 다시 조회해야 반영된다.
@@ -103,7 +114,7 @@ export async function getWorkspaceListByUser(forceRefresh = false) {
   if (forceRefresh || !hasCache) {
     try {
       // workspace 목록, project 목록 조회
-      var userWorkspaceProjectList = await getWorkspaceProjectListByUserToken();
+      var userWorkspaceProjectList = dedupeWorkspacesById(await getWorkspaceProjectListByUserToken());
 
       if (userWorkspaceProjectList && Array.isArray(userWorkspaceProjectList) && userWorkspaceProjectList.length > 0) {
         setWorkspaceProjectList(userWorkspaceProjectList);
@@ -120,9 +131,9 @@ export async function getWorkspaceListByUser(forceRefresh = false) {
       console.error("Failed to fetch workspace list:", error);
     }
     // 조회 실패·빈 응답: 캐시가 있으면 그대로 쓰고, 없으면 빈 배열 (에러는 아니므로 조용히 처리)
-    return hasCache ? [...userWorkspaceList] : [];
+    return hasCache ? dedupeWorkspacesById(userWorkspaceList) : [];
   } else {
-    userWorkspaceList.forEach(item => {
+    dedupeWorkspacesById(userWorkspaceList).forEach(item => {
       workspaceList.push(item);
     });
   }
@@ -510,19 +521,22 @@ export async function deleteResourcePermissionPolicesByOperationId(reqFramework,
 
 // handle workspace user role mapping
 
-export async function createWorkspaceUserRoleMappingByName(wsId, reqRoleID, UserID) {
+// replace: 그 워크스페이스에 이미 있는 다른 직접 배정 역할을 교체한다 (없으면 IAM 이 409 role_conflict)
+export async function createWorkspaceUserRoleMappingByName(wsId, reqRoleID, UserID, { replace = false, ...options } = {}) {
   const controller = '/api/mc-iam-manager/assignWorkspaceRole'
   var data = {
     request: {
       workspaceId: String(wsId),
       roleId: String(reqRoleID),
       userId: String(UserID),
+      ...(replace ? { replace: true } : {}),
     }
   };
   const response = await webconsolejs["common/api/http"].commonAPIPost(
     controller,
     data,
-    null
+    null,
+    options
   )
   return response.data.responseData
 }

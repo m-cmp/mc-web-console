@@ -71,6 +71,17 @@ export async function getUserWorkspacesByUserID(userId) {
     return response.data.responseData;
 }
 
+// 사용자의 워크스페이스-역할 매핑 (워크스페이스별 역할, 직접 부여분)
+// 응답 항목: { user_id, workspace_id, workspace_name, role_id, role_name, ... }
+export async function getUserWorkspaceRolesByUserID(userId) {
+    const controller = "/api/mc-iam-manager/getUserWorkspaceAndWorkspaceRolesByUserID";
+    const data = {
+        pathParams: { "userId": userId.toString() },
+    };
+    const response = await webconsolejs["common/api/http"].commonAPIPost(controller, data);
+    return response.data.responseData;
+}
+
 // 사용자 유효 Platform Role (직접 부여 + 그룹 상속)
 // 응답 항목: { role_id, role_name, description, source: "direct" | "group:<groupName>" }
 export async function getUserEffectivePlatformRoles(userId, options = {}) {
@@ -101,19 +112,8 @@ export async function deleteUser(userId) {
     return response;
 }
 
-function resolveWorkspaceId(workspaceId) {
-    if (workspaceId) {
-        return workspaceId.toString();
-    }
-
-    const workspaceApi = webconsolejs['common/api/services/workspace_api'];
-    const currentWorkspace = workspaceApi?.getCurrentWorkspace?.();
-    const sessionWorkspaceId = currentWorkspace?.Id ?? currentWorkspace?.id;
-    return sessionWorkspaceId ? sessionWorkspaceId.toString() : '1';
-}
-
 export async function addUserRole(userId, roleData) {
-    const { roleType, roleId, workspaceId } = roleData;
+    const { roleType, roleId, workspaceId, replace } = roleData;
 
     if (!roleType || !roleId) {
         throw new Error('Role type and role are required.');
@@ -124,10 +124,16 @@ export async function addUserRole(userId, roleData) {
     }
 
     if (roleType === 'workspace') {
+        // 부여할 워크스페이스는 호출부(Add Role 모달)에서 반드시 지정 — 헤더 워크스페이스·'1' 로 대체하지 않는다
+        if (!workspaceId) {
+            throw new Error('Workspace is required for a workspace role.');
+        }
         return webconsolejs['common/api/services/workspace_api'].createWorkspaceUserRoleMappingByName(
-            resolveWorkspaceId(workspaceId),
+            workspaceId.toString(),
             roleId,
-            userId
+            userId,
+            // 409(already_assigned·role_conflict) 등 실패 사유는 호출부가 직접 표시한다
+            { replace, silentErrors: true }
         );
     }
 
@@ -147,6 +153,20 @@ export async function removeUserRole(userId, roleId) {
             userId: userId.toString(),
             roleId: roleId.toString(),
             roleType: "platform"
+        }
+    };
+    const response = await webconsolejs["common/api/http"].commonAPIPost(controller, data);
+    return response;
+}
+
+// 특정 워크스페이스에서 사용자의 역할 하나를 제거 (다른 워크스페이스의 같은 역할은 유지)
+export async function removeUserWorkspaceRole(userId, workspaceId, roleId) {
+    const controller = "/api/mc-iam-manager/removeWorkspaceRole";
+    const data = {
+        request: {
+            userId: userId.toString(),
+            workspaceId: workspaceId.toString(),
+            roleId: roleId.toString()
         }
     };
     const response = await webconsolejs["common/api/http"].commonAPIPost(controller, data);

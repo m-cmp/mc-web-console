@@ -1066,6 +1066,10 @@ serviceActions:
       method: get
       resourcePath: /api/users/id/{userId}/workspaces/list
       description: 특정 사용자의 워크스페이스 목록조회
+    getUserWorkspaceAndWorkspaceRolesByUserID:
+      method: get
+      resourcePath: /api/users/id/{userId}/workspaces/roles/list
+      description: 특정 사용자의 워크스페이스-역할 매핑 목록 (workspace_id, workspace_name, role_id, role_name)
     Createuser:
       method: post
       resourcePath: /api/users
