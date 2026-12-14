@@ -1262,7 +1262,7 @@ window.exportPolicies = exportPolicies;
 window.clearPoliciesFilter = clearPoliciesFilter;
 
 
-// CSP Role 삭제 (모달에서 호출) — 판정은 HTTP 상태 기준(2xx 면 성공, 4xx·5xx 는 IAM error 메시지 표시)
+// CSP Role 삭제 (모달에서 호출) — 4xx·5xx 는 IAM error 메시지 표시. 2xx 라도 정책 해제 실패로 멈추면 삭제되지 않는다
 export async function deleteCspRole() {
   if (!currentClickedCspRoleId) {
     notify('warning', 'Please select a CSP Role to delete.');
@@ -1270,11 +1270,26 @@ export async function deleteCspRole() {
   }
   const roleId = currentClickedCspRoleId;
   const roleName = document.getElementById('csp_role_info_name')?.textContent || String(roleId);
+  let result;
   try {
-    await window.webconsolejs["common/api/services/csproles_api"].deleteCspRole(roleId);
+    result = await window.webconsolejs["common/api/services/csproles_api"].deleteCspRole(roleId);
   } catch (error) {
     console.error("Error deleting CSP Role:", error);
-    showPolicyResult("Failed to delete CSP Role", [{ ok: false, label: roleName, detail: formatPolicyError(error) }]);
+    showPolicyResult("Failed to delete CSP Role", [
+      { ok: false, label: roleName, detail: formatPolicyError(error) },
+      ...(error.warnings || []).map(w => ({ ok: 'warn', label: roleName, detail: w })),
+    ]);
+    return;
+  }
+  if (!result.deleted) {
+    // 정책 해제 실패로 멈춤: Role 은 남아 있고 일부 정책만 해제됐을 수 있다 → 목록·선택은 유지하고 정책만 다시 읽는다
+    const policyNames = new Map((currentRolePolicies || []).map(p => [String(p.id), p.name]));
+    const items = result.bindingResults.map(b =>
+      bindingResultItem(policyNames.get(String(b.cspPolicyId)) || `Policy ${b.cspPolicyId}`, b, "detached"));
+    showPolicyResult("CSP Role was not deleted",
+      items.length ? items : [{ ok: false, label: roleName, detail: result.warnings.join("\n") }],
+      `${roleName} still exists because a policy could not be detached. Fix the cause and delete it again.`);
+    if (String(currentClickedCspRoleId) === String(roleId)) await loadCspRolePolicies(roleId);
     return;
   }
   if (cspRolesListTable) {
@@ -1284,7 +1299,11 @@ export async function deleteCspRole() {
   hidePolicyDetailPanel();
   currentClickedCspRoleId = "";
   currentCspRoleId = null;
-  notify('success', `CSP Role deleted: ${roleName}`);
+  if (result.warnings.length) {
+    showPolicyResult("CSP Role deleted with warnings", result.warnings.map(w => ({ ok: 'warn', label: roleName, detail: w })));
+  } else {
+    notify('success', `CSP Role deleted: ${roleName}`);
+  }
 }
 
 // 정책 삭제 (모달에서 호출) — 409(연결된 Role 이 있음, IAM 밖 연결이 있음) 메시지를 그대로 보여 준다

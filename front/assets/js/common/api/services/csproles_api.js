@@ -79,14 +79,22 @@ export async function updateCspRole(roleId, roleData) {
     return normalizeCspRole(body);
 }
 
-// CSP Role 삭제 — 2xx 면 성공(true), 4xx·5xx 는 IAM error 로 throw
+// CSP Role 삭제 — 4xx·5xx 는 IAM error 로 throw. 2xx 라도 삭제되지 않았을 수 있다
+// - 204: 삭제됨
+// - 200 {result: "deleted", warnings[]}: 삭제됐지만 SAML Role 쌍 정리 등이 실패
+// - 200 {result: "detach_failed", bindingResults[], warnings[]}: 정책 해제 실패로 멈춤. Role 은 남아 있음
 export async function deleteCspRole(roleId) {
-    await callPolicyApi("DeleteCspRole", {
+    const body = await callPolicyApi("DeleteCspRole", {
         pathParams: {
             roleId: roleId.toString()
         }
     }, 'Failed to delete CSP Role');
-    return true;
+    const result = body?.result || 'deleted';
+    return {
+        deleted: result === 'deleted',
+        bindingResults: Array.isArray(body?.bindingResults) ? body.bindingResults : [],
+        warnings: Array.isArray(body?.warnings) ? body.warnings : [],
+    };
 }
 
 // ===== CSP Policies API Functions =====
@@ -112,6 +120,7 @@ function toPolicyApiError(error, fallbackMessage) {
     const err = new Error(message);
     err.status = status;
     err.errorCode = errorCode;
+    err.warnings = Array.isArray(body?.warnings) ? body.warnings : [];
     return err;
 }
 
