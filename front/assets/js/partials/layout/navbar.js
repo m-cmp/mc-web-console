@@ -143,6 +143,12 @@ export async function workspaceProjectInit({ forceRefresh = false } = {}) {
             curProjectId = synced.Id;
             curProjectName = synced.Name;
             curNsId = synced.NsId;
+        } else if (curProjectId) {
+            // 저장된 현재 project가 목록에 없으면(삭제·매핑 해제, 목록에서 제외한 system 등) 선택을 비운다
+            webconsolejs["common/api/services/workspace_api"].setCurrentProject("");
+            curProjectId = "";
+            curProjectName = "";
+            curNsId = "";
         }
     }
 

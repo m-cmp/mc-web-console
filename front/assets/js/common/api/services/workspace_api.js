@@ -61,8 +61,17 @@ export function getUserWorkspaceList() {
   return webconsolejs["common/storage/sessionstorage"].getSessionWorkspaceList()
 }
 
+// tumblebug 공통 자원(spec, image 등)용 ns. workspace에 매핑돼 있어도 사용자가 작업 project로 고를 대상이 아니므로
+// 상단 Project 목록 등에서 뺀다. project 이름은 바뀔 수 있어 nsid로 판단한다.
+const SYSTEM_NS = "system";
+
+function excludeSystemProjects(projectList) {
+  if (!Array.isArray(projectList)) return projectList;
+  return projectList.filter(p => (p?.nsid || p?.NsId || p?.ns_id) !== SYSTEM_NS);
+}
+
 export async function getUserProjectList(workspaceId) {
-  var projectList = await webconsolejs["common/storage/sessionstorage"].getSessionProjectList(workspaceId)
+  var projectList = excludeSystemProjects(await webconsolejs["common/storage/sessionstorage"].getSessionProjectList(workspaceId))
   // const projectList = [{
   //   id: "Default",
   //   name: "Default",
@@ -134,7 +143,7 @@ export async function getProjectListByWorkspaceId(workspaceId) {
     const response = await webconsolejs["common/api/http"].commonAPIPost('/api/mc-iam-manager/listUserProjectsByWorkspace', requestObject)
     let data = response.data.responseData.projects
     console.debug("GetWPmappingListByWorkspaceId data :", data)
-    data.forEach(item => {
+    excludeSystemProjects(data).forEach(item => {
       console.debug(item)
       projectList.push(item);
     });
