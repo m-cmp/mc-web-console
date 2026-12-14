@@ -113,7 +113,7 @@ export async function deleteUser(userId) {
 }
 
 export async function addUserRole(userId, roleData) {
-    const { roleType, roleId, workspaceId } = roleData;
+    const { roleType, roleId, workspaceId, replace } = roleData;
 
     if (!roleType || !roleId) {
         throw new Error('Role type and role are required.');
@@ -131,7 +131,9 @@ export async function addUserRole(userId, roleData) {
         return webconsolejs['common/api/services/workspace_api'].createWorkspaceUserRoleMappingByName(
             workspaceId.toString(),
             roleId,
-            userId
+            userId,
+            // 409(already_assigned·role_conflict) 등 실패 사유는 호출부가 직접 표시한다
+            { replace, silentErrors: true }
         );
     }
 

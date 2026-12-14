@@ -899,6 +899,25 @@ window.createUser = async function() {
   }
 };
 
+function notifyAddRoleError(error) {
+  console.error('Error adding role:', error);
+  const reason = error.response?.data?.responseData?.error || error.message || 'Unknown error';
+  notify('error', 'Failed to add role: ' + reason);
+}
+
+// 모달을 닫고 닫힘 애니메이션이 끝날 때까지 기다린다
+function hideModalAndWait(modalEl) {
+  return new Promise((resolve) => {
+    const modal = modalEl && bootstrap.Modal.getInstance(modalEl);
+    if (!modal || !modalEl.classList.contains('show')) {
+      resolve();
+      return;
+    }
+    modalEl.addEventListener('hidden.bs.modal', () => resolve(), { once: true });
+    modal.hide();
+  });
+}
+
 window.submitUserRoleMapping = async function() {
   if (!AppState.users.selectedUser) {
     notify('warning', 'Please select a user.');
@@ -915,51 +934,63 @@ window.submitUserRoleMapping = async function() {
   }
 
   // Workspace Role 은 모달에서 고른 워크스페이스에 부여한다 (헤더 워크스페이스·기본값 '1' 사용 안 함)
-  // 한 워크스페이스에 여러 역할을 가질 수 있다(직접 부여 + 그룹). 다른 역할은 추가하고, 같은 역할 재부여만 막는다
-  // (IAM 은 같은 (사용자, 워크스페이스, 역할) 재부여에 PK 충돌 500 을 돌려준다).
   let workspaceId = '';
+  let workspaceName = '';
   const selectedUserId = AppState.users.selectedUser.id;
   if (roleType === 'workspace') {
     workspaceId = DOM.roleMappingWorkspace?.value || '';
-    const workspaceName = DOM.roleMappingWorkspace?.selectedOptions?.[0]?.textContent || workspaceId;
+    workspaceName = DOM.roleMappingWorkspace?.selectedOptions?.[0]?.textContent || workspaceId;
     if (!workspaceId) {
       notify('warning', 'Please select a workspace.');
       return;
     }
-    // 카드가 그려진 뒤 다른 곳에서 바뀌었을 수 있으므로 직전에 다시 조회해 판단한다. 조회 실패 시 카드에 불러 둔 행을 쓴다
-    let current;
-    try {
-      const pairs = await webconsolejs["common/api/services/users_api"].getUserWorkspaceRolesByUserID(selectedUserId);
-      current = dedupeWorkspaceRolePairs(pairs).map((p) => ({ workspaceId: p.workspace_id, roleId: p.role_id }));
-    } catch (error) {
-      console.warn('Failed to refresh workspace roles before assigning, using loaded rows:', error);
-      current = AppState.users.workspaceRoles;
-    }
-    const alreadyHas = current.some((r) =>
-      String(r.workspaceId) === String(workspaceId) && String(r.roleId) === String(roleId));
-    if (alreadyHas) {
+  }
+
+  const roleData = { roleType, roleId, workspaceId };
+  let result;
+  try {
+    result = await UserManager.addUserRole(selectedUserId, roleData);
+  } catch (error) {
+    // 직접 배정은 워크스페이스당 1개다 (mc-iam-manager 1.0). 중복 여부는 IAM 이 409 errorCode 로 알려 준다
+    const conflict = error.response?.status === 409 ? error.response.data?.responseData : null;
+    if (conflict?.errorCode === 'already_assigned') {
       notify('warning', `User already has role "${roleName}" in workspace "${workspaceName}".`);
       return;
     }
-  }
-
-  try {
-    await UserManager.addUserRole(selectedUserId, {
-      roleType: roleType,
-      roleId: roleId,
-      workspaceId: workspaceId
-    });
-  } catch (error) {
-    console.error('Error adding role:', error);
-    notify('error', 'Failed to add role: ' + (error.message || 'Unknown error'));
-    return;
+    if (conflict?.errorCode !== 'role_conflict') {
+      notifyAddRoleError(error);
+      return;
+    }
+    // 모달을 겹치지 않도록 Add Role 모달을 닫고(입력값은 유지) 공통 확인 모달을 띄운다
+    await hideModalAndWait(DOM.addRoleMappingModal);
+    const currentRoleName = conflict.currentRole?.roleName || 'another role';
+    const ok = await confirmCommon('Replace Workspace Role',
+      `User already has role "${currentRoleName}" in workspace "${workspaceName}". Replace it with "${roleName}"?`);
+    let replaced = false;
+    if (ok) {
+      try {
+        result = await UserManager.addUserRole(selectedUserId, { ...roleData, replace: true });
+        replaced = true;
+      } catch (replaceError) {
+        notifyAddRoleError(replaceError);
+      }
+    }
+    if (!replaced) {
+      // 취소·실패: 고른 값 그대로 Add Role 모달로 돌아간다
+      bootstrap.Modal.getOrCreateInstance(DOM.addRoleMappingModal).show();
+      return;
+    }
   }
 
   const modal = bootstrap.Modal.getInstance(DOM.addRoleMappingModal);
   if (modal) modal.hide();
   document.getElementById('add-role-mapping-form').reset();
   ModalManager.updateWorkspaceField('');
-  notify('success', 'Role added successfully.');
+  const body = roleType === 'workspace' ? result : null;
+  notify('success', body?.action === 'replaced'
+    ? `Role in workspace "${workspaceName}" replaced with "${roleName}".`
+    : 'Role added successfully.');
+  (body?.warnings || []).forEach((message) => notify('warning', message));
 
   try {
     const userList = await UserManager.loadUsers();

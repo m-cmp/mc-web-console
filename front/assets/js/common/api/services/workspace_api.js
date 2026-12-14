@@ -512,19 +512,22 @@ export async function deleteResourcePermissionPolicesByOperationId(reqFramework,
 
 // handle workspace user role mapping
 
-export async function createWorkspaceUserRoleMappingByName(wsId, reqRoleID, UserID) {
+// replace: 그 워크스페이스에 이미 있는 다른 직접 배정 역할을 교체한다 (없으면 IAM 이 409 role_conflict)
+export async function createWorkspaceUserRoleMappingByName(wsId, reqRoleID, UserID, { replace = false, ...options } = {}) {
   const controller = '/api/mc-iam-manager/assignWorkspaceRole'
   var data = {
     request: {
       workspaceId: String(wsId),
       roleId: String(reqRoleID),
       userId: String(UserID),
+      ...(replace ? { replace: true } : {}),
     }
   };
   const response = await webconsolejs["common/api/http"].commonAPIPost(
     controller,
     data,
-    null
+    null,
+    options
   )
   return response.data.responseData
 }
