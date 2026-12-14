@@ -1,4 +1,4 @@
-import { buildPostScript, getPostScriptPhases } from "../../../common/utils/postScript.js";
+import { buildPostCommands, getPostScriptPhases } from "../../../common/utils/postScript.js";
 import { TabulatorFull as Tabulator } from "tabulator-tables";
 
 // navBar에 있는 object인데 직접 handling(onchange)
@@ -3430,7 +3430,7 @@ function buildPolicyRequestData(data) {
         actionType: data.actionType,
         placementAlgo: data.placementAlgo,
         // 명령이 있을 때만 phase 1개로 전송
-        ...buildPostScript(data.command ? [data.command] : [], data.userName || "cb-user"),
+        ...buildPostCommands(data.command ? [data.command] : [], data.userName || "cb-user"),
         nodeGroupDynamicReq: {
           imageId: data.commonImage,
           specId: data.commonSpec,

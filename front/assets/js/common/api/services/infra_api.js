@@ -1,4 +1,4 @@
-import { buildPostScript } from "../../utils/postScript.js";
+import { buildPostCommands } from "../../utils/postScript.js";
 // MCI API 관련 
 
 
@@ -347,7 +347,7 @@ export async function mciDynamicReview(mciName, mciDesc, Express_Server_Config_A
       "label": labels || {},
       "policyOnPartialFailure": "continue",
       // 단일 명령은 phase 1개로 표현
-      ...buildPostScript(command),
+      ...buildPostCommands(command),
       "nodeGroups": nodeGroups,
       "systemLabel": ""
     }
@@ -396,7 +396,7 @@ export async function mciDynamic(mciName, mciDesc, Express_Server_Config_Arr, ns
       "nodeGroups": nodeGroups,
       "policyOnPartialFailure": policyOnPartialFailure,
       // 단일 명령은 phase 1개로 표현
-      ...buildPostScript(command)
+      ...buildPostCommands(command)
     }
   }
 
@@ -457,7 +457,7 @@ export async function mciStatic(mciName, mciDesc, Express_Server_Config_Arr, nsI
       "nodeGroups": nodeGroups,
       "policyOnPartialFailure": policyOnPartialFailure,
       // 단일 명령은 phase 1개로 표현
-      ...buildPostScript(command)
+      ...buildPostCommands(command)
     }
   }
 
