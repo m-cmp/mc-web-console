@@ -951,7 +951,7 @@ window.submitUserRoleMapping = async function() {
   try {
     result = await UserManager.addUserRole(selectedUserId, roleData);
   } catch (error) {
-    // 직접 배정은 워크스페이스당 1개다 (mc-iam-manager 1.0). 중복 여부는 IAM 이 409 errorCode 로 알려 준다
+    // 직접 배정은 워크스페이스당 1개다 (mc-iam-manager 0.7.4). 중복 여부는 IAM 이 409 errorCode 로 알려 준다
     const conflict = error.response?.status === 409 ? error.response.data?.responseData : null;
     if (conflict?.errorCode === 'already_assigned') {
       notify('warning', `User already has role "${roleName}" in workspace "${workspaceName}".`);

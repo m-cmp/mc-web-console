@@ -1180,7 +1180,7 @@ export async function addUserModalInit() {
   modal.show();
 }
 
-// 멤버 추가 실패 사유. 직접 배정은 워크스페이스당 1개라 이미 역할이 있으면 IAM 이 409 를 준다 (mc-iam-manager 1.0)
+// 멤버 추가 실패 사유. 직접 배정은 워크스페이스당 1개라 이미 역할이 있으면 IAM 이 409 를 준다 (mc-iam-manager 0.7.4)
 function addMemberErrorDetail(error) {
   const body = error.response?.data?.responseData;
   if (body?.errorCode === 'already_assigned') {
