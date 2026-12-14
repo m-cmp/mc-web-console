@@ -59,6 +59,12 @@
                         "schema": {
                             "$ref": "#/definitions/mc_web_console_api_internal_model.CommonResponse"
                         }
+                    },
+                    "503": {
+                        "description": "Token verification unavailable (mc-iam-manager signing keys could not be fetched)",
+                        "schema": {
+                            "$ref": "#/definitions/mc_web_console_api_internal_model.CommonResponse"
+                        }
                     }
                 }
             }
@@ -127,6 +133,12 @@
                     },
                     "401": {
                         "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/mc_web_console_api_internal_model.CommonResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Token verification unavailable (mc-iam-manager signing keys could not be fetched)",
                         "schema": {
                             "$ref": "#/definitions/mc_web_console_api_internal_model.CommonResponse"
                         }
@@ -254,6 +266,12 @@
                         "schema": {
                             "$ref": "#/definitions/mc_web_console_api_internal_model.CommonResponse"
                         }
+                    },
+                    "503": {
+                        "description": "Token verification unavailable (mc-iam-manager signing keys could not be fetched)",
+                        "schema": {
+                            "$ref": "#/definitions/mc_web_console_api_internal_model.CommonResponse"
+                        }
                     }
                 }
             }
@@ -282,6 +300,12 @@
                     },
                     "401": {
                         "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/mc_web_console_api_internal_model.CommonResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Token verification unavailable (mc-iam-manager signing keys could not be fetched)",
                         "schema": {
                             "$ref": "#/definitions/mc_web_console_api_internal_model.CommonResponse"
                         }
@@ -324,6 +348,12 @@
                         "schema": {
                             "$ref": "#/definitions/mc_web_console_api_internal_model.CommonResponse"
                         }
+                    },
+                    "503": {
+                        "description": "Token verification unavailable (mc-iam-manager signing keys could not be fetched)",
+                        "schema": {
+                            "$ref": "#/definitions/mc_web_console_api_internal_model.CommonResponse"
+                        }
                     }
                 }
             }
@@ -346,6 +376,12 @@
                 "responses": {
                     "200": {
                         "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/mc_web_console_api_internal_model.CommonResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Token verification unavailable (mc-iam-manager signing keys could not be fetched)",
                         "schema": {
                             "$ref": "#/definitions/mc_web_console_api_internal_model.CommonResponse"
                         }
@@ -407,6 +443,12 @@
                         "schema": {
                             "$ref": "#/definitions/mc_web_console_api_internal_model.CommonResponse"
                         }
+                    },
+                    "503": {
+                        "description": "Token verification unavailable (mc-iam-manager signing keys could not be fetched)",
+                        "schema": {
+                            "$ref": "#/definitions/mc_web_console_api_internal_model.CommonResponse"
+                        }
                     }
                 }
             },
@@ -460,6 +502,12 @@
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/mc_web_console_api_internal_model.CommonResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Token verification unavailable (mc-iam-manager signing keys could not be fetched)",
                         "schema": {
                             "$ref": "#/definitions/mc_web_console_api_internal_model.CommonResponse"
                         }
@@ -519,6 +567,12 @@
                         "schema": {
                             "$ref": "#/definitions/mc_web_console_api_internal_model.CommonResponse"
                         }
+                    },
+                    "503": {
+                        "description": "Token verification unavailable (mc-iam-manager signing keys could not be fetched)",
+                        "schema": {
+                            "$ref": "#/definitions/mc_web_console_api_internal_model.CommonResponse"
+                        }
                     }
                 }
             },
@@ -575,6 +629,12 @@
                         "schema": {
                             "$ref": "#/definitions/mc_web_console_api_internal_model.CommonResponse"
                         }
+                    },
+                    "503": {
+                        "description": "Token verification unavailable (mc-iam-manager signing keys could not be fetched)",
+                        "schema": {
+                            "$ref": "#/definitions/mc_web_console_api_internal_model.CommonResponse"
+                        }
                     }
                 }
             },
@@ -628,6 +688,12 @@
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/mc_web_console_api_internal_model.CommonResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Token verification unavailable (mc-iam-manager signing keys could not be fetched)",
                         "schema": {
                             "$ref": "#/definitions/mc_web_console_api_internal_model.CommonResponse"
                         }

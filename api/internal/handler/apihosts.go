@@ -30,6 +30,7 @@ type ServiceNoAuth struct {
 // @Security    BearerAuth
 // @Produce     json
 // @Success     200 {object} model.CommonResponse
+// @Failure     503 {object} model.CommonResponse "Token verification unavailable (mc-iam-manager signing keys could not be fetched)"
 // @Router      /api/getapihosts [post]
 func GetApiHosts(c echo.Context) error {
 	cfg, _ := c.Get("config").(*config.Config)
