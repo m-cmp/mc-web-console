@@ -1045,8 +1045,11 @@ function showTransferResultsForVM(results) {
         let resultArray = [];
         let fileName = 'Unknown File';
 
-        // 다양한 가능한 구조 확인
-        if (firstResult.responseData && firstResult.responseData.results) {
+        // 요청 자체가 실패하면 노드별 결과가 없다 — 빈 결과(0/0)가 성공 색으로 표시되지 않도록 실패 1건으로 보여준다
+        if (firstResult.error) {
+            resultArray = [{ error: escapeHtml(firstResult.error.message || 'File transfer failed') }];
+            fileName = firstResult.fileName || 'Unknown File';
+        } else if (firstResult.responseData && firstResult.responseData.results) {
             resultArray = Array.isArray(firstResult.responseData.results) ? firstResult.responseData.results : [];
             fileName = firstResult.fileName || 'Unknown File';
         } else if (firstResult.result && firstResult.result.results) {

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -69,6 +70,9 @@ var menuGuardCache = struct {
 	users   map[string]menuCacheEntry // 토큰 해시 → 사용자 메뉴 id 집합
 }{users: map[string]menuCacheEntry{}}
 
+// errMenuUnauthorized 메뉴 조회가 401. 토큰이 무효일 수도 있지만 IAM의 401이 그대로 전달된 것일 수도 있다.
+var errMenuUnauthorized = errors.New("menu lookup unauthorized")
+
 // fetchMenus API 서버의 서브시스템 프록시로 mc-iam-manager 메뉴 목록을 사용자 토큰으로 조회한다.
 func fetchMenus(token, operationID string) ([]menuItem, error) {
 	url := API_SCHEME + "://" + API_ADDR + ":" + API_PORT + "/api/mc-iam-manager/" + operationID
@@ -84,6 +88,9 @@ func fetchMenus(token, operationID string) ([]menuItem, error) {
 		return nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized {
+		return nil, fmt.Errorf("%s: %w", operationID, errMenuUnauthorized)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("%s returned %d", operationID, resp.StatusCode)
 	}
@@ -241,33 +248,58 @@ func userMenuIDs(token string) (map[string]bool, error) {
 }
 
 // menuAccessRedirect 요청 경로가 사용자에게 할당되지 않은 메뉴 화면이면 이동할 경로를, 아니면 ""를 반환한다.
+func menuAccessRedirect(c echo.Context, path string) string {
+	target, _ := menuAccess(c, path)
+	return target
+}
+
+// menuAccess 메뉴 권한을 확인해 이동할 경로와 화면 처리 결과를 반환한다.
 // 로그인 직후 기본 화면(RootPathForRedirectString)이 막히면 사용자의 첫 메뉴 화면으로 보낸다
 // (Unauthorized 화면은 Back to Login 만 있어 로그인할 때마다 막히기 때문).
-func menuAccessRedirect(c echo.Context, path string) string {
+// 메뉴 조회가 401이면 토큰을 한 번 더 확인한다(거부되면 front 서버가 갱신). 갱신했으면 새 토큰으로
+// 메뉴 확인을 한 번 더 하고, 그 밖에 화면을 열기로 하면 menuguard를 반복하지 않는다.
+func menuAccess(c echo.Context, path string) (string, pageOutcome) {
+	target, outcome := menuAccessOnce(c, path)
+	if outcome == pageRefreshed {
+		target, outcome = menuAccessOnce(c, path)
+		if outcome == pageRefreshed { // 요청당 갱신은 한 번이라 오지 않지만, 루프하지 않는다
+			outcome = pageOpen
+		}
+	}
+	return target, outcome
+}
+
+func menuAccessOnce(c echo.Context, path string) (string, pageOutcome) {
 	token, _ := c.Get("Authorization").(string)
 	if token == "" {
-		return ""
+		return "", pageOpen
 	}
 	path = strings.TrimSuffix(path, "/")
 
 	catalog, err := menuCatalog(token)
 	if err != nil {
+		if errors.Is(err, errMenuUnauthorized) {
+			return "", checkPageToken(c)
+		}
 		log.Printf("[MenuGuard] menu catalog unavailable, allowing %s: %v", path, err)
-		return ""
+		return "", pageOpen
 	}
 	menuIDs, ok := catalog.byHref[path]
 	if !ok {
-		return ""
+		return "", pageOpen
 	}
 
 	allowed, err := userMenuIDs(token)
 	if err != nil {
+		if errors.Is(err, errMenuUnauthorized) {
+			return "", checkPageToken(c)
+		}
 		log.Printf("[MenuGuard] user menus unavailable, allowing %s: %v", path, err)
-		return ""
+		return "", pageOpen
 	}
 	for _, id := range menuIDs {
 		if allowed[id] {
-			return ""
+			return "", pageOpen
 		}
 	}
 
@@ -281,19 +313,19 @@ func menuAccessRedirect(c echo.Context, path string) string {
 	}
 	if !hasPage {
 		log.Printf("[MenuGuard] no menu pages for user, redirecting %s to %s", path, menuPendingPath)
-		return menuPendingPath
+		return menuPendingPath, pageOpen
 	}
 
 	if path == RootPathForRedirectString {
 		for _, p := range catalog.ordered {
 			if allowed[p.id] {
 				log.Printf("[MenuGuard] default page %s not in user menus, redirecting to %s", path, p.href)
-				return p.href
+				return p.href, pageOpen
 			}
 		}
 	}
 	log.Printf("[MenuGuard] denied %s (menu %v not in user menus)", path, menuIDs)
-	return menuDeniedPath
+	return menuDeniedPath, pageOpen
 }
 
 const (

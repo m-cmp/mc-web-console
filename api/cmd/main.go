@@ -125,6 +125,7 @@ func main() {
 	// 단일 세그먼트 내부 핸들러
 	api.POST("/disklookup", handler.DiskLookup, protect)
 	api.POST("/getapihosts", handler.GetApiHosts, protect)
+	api.POST("/verifytoken", handler.VerifyToken, protect)
 
 	// Async request history (WEB-TECH-017) — must register before subsystem wildcard
 	asyncReq := api.Group("/async-requests", protect)

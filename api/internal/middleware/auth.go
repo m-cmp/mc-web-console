@@ -1,20 +1,29 @@
 package middleware
 
 import (
+	stderrors "errors"
 	"log"
 	"mc_web_console_api/internal/config"
 	"mc_web_console_api/internal/repository"
 	"mc_web_console_api/pkg/errors"
 	"mc_web_console_api/pkg/jwt"
+	"net/http"
 	"strings"
 	"sync"
 
 	"github.com/labstack/echo/v4"
 )
 
-// AuthMiddleware 인증 미들웨어 (기본 모드)
+// AuthMiddleware /api/auth/{validate,logout,userinfo} 인증 미들웨어
+// - MC_WEB_CONSOLE_USE_IAM=true: 프록시 라우트와 같은 검증(ProxyAuthMiddleware). role은 설정하지 않는다
+// - false: 로컬 발급 토큰(HS256) 검증 + DB 세션 확인
 func AuthMiddleware(next echo.HandlerFunc) echo.HandlerFunc {
+	iamAuth := ProxyAuthMiddleware(next)
 	return func(c echo.Context) error {
+		if cfg, _ := c.Get("config").(*config.Config); cfg != nil && cfg.MCIAM.Use {
+			return iamAuth(c)
+		}
+
 		// Authorization 헤더에서 토큰 추출
 		token := extractToken(c)
 		if token == "" {
@@ -69,7 +78,8 @@ func getIAMKeySet(cfg *config.Config) (*jwt.KeySet, error) {
 }
 
 // ProxyAuthMiddleware 서브시스템 프록시·BFF 라우트 인증 미들웨어
-// - MC_WEB_CONSOLE_USE_IAM=true: mc-iam-manager 발급 토큰(RS256)을 /api/auth/certs 공개키로 검증
+// - MC_WEB_CONSOLE_USE_IAM=true: mc-iam-manager 발급 토큰(RS256)을 /api/auth/certs 공개키로 검증.
+//   공개키를 한 번도 받지 못했고 조회도 실패하면 503 (재시도할 장애와 재로그인할 토큰 오류를 구분)
 // - false: 로컬 발급 토큰(HS256) 검증 + DB 세션 확인 (AuthMiddleware와 동일)
 // front(ApiCaller)는 쿠키 토큰을 "Bearer " 없이 Authorization 헤더에 싣으므로 두 형식 모두 허용한다.
 // 프록시가 role로 x-credential-holder를 정하므로 role은 컨텍스트에 설정하지 않는다 (기존 동작 유지).
@@ -87,6 +97,11 @@ func ProxyAuthMiddleware(next echo.HandlerFunc) echo.HandlerFunc {
 				return errors.NewInternalServerError("MCIAM certs config not found", err)
 			}
 			claims, err := keySet.ParseIAMToken(token)
+			if stderrors.Is(err, jwt.ErrKeysUnavailable) {
+				// 공개키를 한 번도 받지 못했고 조회도 실패함: 토큰 문제가 아니므로 401 대신 503
+				log.Printf("ProxyAuthMiddleware: %s %s unavailable: signing keys unavailable", c.Request().Method, c.Request().URL.Path)
+				return errors.New(http.StatusServiceUnavailable, "Token verification unavailable", nil)
+			}
 			if err != nil {
 				log.Printf("ProxyAuthMiddleware: %s %s rejected: %v", c.Request().Method, c.Request().URL.Path, err)
 				return errors.NewUnauthorized("Invalid token")

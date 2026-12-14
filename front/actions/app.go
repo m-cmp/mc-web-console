@@ -70,14 +70,16 @@ func App() *echo.Echo {
 		})
 
 		// Page controller for webconsole (wildcard routing)
+		// Every page GET verifies the user token before the menu guard (WEB-BUG-026).
 		pages := app.Group("/webconsole")
-		pages.GET("/*", PageController)
+		pages.GET("/*", PageController, requireVerifiedPage)
 
 		// API proxy (wildcard routing)
 		api := app.Group("/api")
-		// Specific handlers must be registered before the wildcard
-		api.POST("/mc-infra-manager/PostFileToInfra", PostFileToInfraHandler)
-		api.POST("/mc-infra-manager/PostCmdInfra", PostCmdInfraHandler)
+		// Specific handlers must be registered before the wildcard.
+		// They bypass the API server, so the user token is verified per request here.
+		api.POST("/mc-infra-manager/PostFileToInfra", PostFileToInfraHandler, requireVerifiedUser)
+		api.POST("/mc-infra-manager/PostCmdInfra", PostCmdInfraHandler, requireVerifiedUser)
 		api.Any("/*", ApiCaller)
 
 		// Static file serving - serve webpack build output from public directory

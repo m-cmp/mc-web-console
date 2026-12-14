@@ -51,30 +51,7 @@
                 </span>
               </h3>
               <div class="card-actions btn-actions">
-                <button class="btn btn-sm btn-outline-warning"
-                  onclick="webconsolejs['pages/settings/environment/cloudsps/cspaccounts'].validateSelected()">
-                  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none"
-                    stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
-                    class="icon">
-                    <path stroke="none" d="M0 0h24v24H0z" fill="none"></path>
-                    <path d="M5 12l5 5l10 -10"></path>
-                  </svg>
-                  Validate
-                </button>
-                <button class="btn btn-sm btn-outline-danger"
-                  onclick="webconsolejs['pages/settings/environment/cloudsps/cspaccounts'].deleteSelected()">
-                  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none"
-                    stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
-                    class="icon">
-                    <path stroke="none" d="M0 0h24v24H0z" fill="none"></path>
-                    <path d="M4 7l16 0"></path>
-                    <path d="M10 11l0 6"></path>
-                    <path d="M14 11l0 6"></path>
-                    <path d="M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12"></path>
-                    <path d="M9 7v-3a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v3"></path>
-                  </svg>
-                  Delete
-                </button>
+                <!-- 상세는 정보 확인 전용 — Delete(영구 삭제·영향도 큼)·Validate(등록 시점/역할 매핑에서 검증)는 두지 않는다 -->
                 <a class="btn-action" onclick="webconsolejs['pages/settings/environment/cloudsps/cspaccounts'].hideDetail()">
                   <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none"
                     stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
@@ -89,7 +66,7 @@
             <div class="card-body">
               <div class="datagrid">
                 <div class="datagrid-item">
-                  <div class="datagrid-title">Account ID</div>
+                  <div class="datagrid-title">ID</div>
                   <div class="datagrid-content" id="detail-cred-id">-</div>
                 </div>
                 <div class="datagrid-item">
@@ -101,10 +78,6 @@
                   <div class="datagrid-content" id="detail-cred-provider">-</div>
                 </div>
                 <div class="datagrid-item">
-                  <div class="datagrid-title">Status</div>
-                  <div class="datagrid-content" id="detail-cred-status">-</div>
-                </div>
-                <div class="datagrid-item">
                   <div class="datagrid-title">Active</div>
                   <div class="datagrid-content" id="detail-cred-active">-</div>
                 </div>
@@ -112,6 +85,19 @@
                   <div class="datagrid-title">Created At</div>
                   <div class="datagrid-content" id="detail-cred-created">-</div>
                 </div>
+                <div class="datagrid-item">
+                  <div class="datagrid-title">Updated At</div>
+                  <div class="datagrid-content" id="detail-cred-updated">-</div>
+                </div>
+                <div class="datagrid-item">
+                  <div class="datagrid-title">Description</div>
+                  <div class="datagrid-content text-break" id="detail-cred-description">-</div>
+                </div>
+              </div>
+              <div class="mt-3">
+                <div class="datagrid-title mb-1">Account Info</div>
+                <!-- 등록 시 입력한 계정 정보(account_info) — cspaccounts.js renderAccountInfo 가 키·값 목록으로 그린다 -->
+                <div id="detail-cred-account-info">-</div>
               </div>
             </div>
           </div>

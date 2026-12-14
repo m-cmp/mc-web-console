@@ -515,68 +515,52 @@
               </div>
 
               <!-- Workspace Card -->
+              <style>
+                /* 다크 테마에서 bg-blue-lt 기본 글자색(진한 파랑, !important)은 배경과 대비가 낮아 본문 글자색으로 바꾼다 */
+                [data-bs-theme="dark"] #workspace-roles-table .workspace-role-role { color: var(--tblr-body-color) !important; }
+              </style>
               <div class="col-md-4">
                 <div class="card card-sm">
                   <div class="card-header">
                     <h3 class="card-title">Workspace</h3>
                   </div>
                   <div class="card-body">
-                    <div class="datagrid">
-                      <div class="datagrid-item">
-                        <div class="datagrid-title">Name</div>
-                        <div
-                          class="datagrid-content"
-                          id="workspace-roles-names"
-                        >
-                          <span class="text-muted">-</span>
-                        </div>
-                      </div>
-                      <div class="datagrid-item">
-                        <div class="datagrid-title">Description</div>
-                        <div
-                          class="datagrid-content"
-                          id="workspace-roles-descriptions"
-                        >
-                          <span class="text-muted">-</span>
-                        </div>
-                      </div>
-                      <div class="datagrid-item">
-                        <div class="datagrid-title">Actions</div>
-                        <div
-                          class="datagrid-content"
-                          id="workspace-roles-actions"
-                        >
-                          <div class="btn-list justify-content-center">
+                    <!-- 한 줄 = (워크스페이스, 역할). 줄 단위 행이라 긴 이름이 줄바꿈돼도 세 칸이 함께 늘어난다 -->
+                    <table class="table table-sm table-borderless table-vcenter mb-0" id="workspace-roles-table">
+                      <thead>
+                        <tr>
+                          <th class="datagrid-title ps-0">Name</th>
+                          <th class="datagrid-title">Description</th>
+                          <th class="datagrid-title text-center pe-0">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody id="workspace-roles-rows">
+                        <tr>
+                          <td class="ps-0"><span class="text-muted">-</span></td>
+                          <td><span class="text-muted">-</span></td>
+                          <td></td>
+                        </tr>
+                      </tbody>
+                      <tfoot>
+                        <tr>
+                          <td class="ps-0"></td>
+                          <td></td>
+                          <td class="text-center pe-0" id="workspace-roles-actions">
                             <button
                               class="btn btn-outline-primary btn-sm"
                               onclick="openAddUserRoleModal('workspace')"
                               title="Add Workspace role"
                             >
-                              <svg
-                                xmlns="http://www.w3.org/2000/svg"
-                                class="icon"
-                                width="16"
-                                height="16"
-                                viewBox="0 0 24 24"
-                                stroke-width="2"
-                                stroke="currentColor"
-                                fill="none"
-                                stroke-linecap="round"
-                                stroke-linejoin="round"
-                              >
-                                <path
-                                  stroke="none"
-                                  d="M0 0h24v24H0z"
-                                  fill="none"
-                                ></path>
+                              <svg xmlns="http://www.w3.org/2000/svg" class="icon" width="16" height="16" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
+                                <path stroke="none" d="M0 0h24v24H0z" fill="none"></path>
                                 <path d="M12 5l0 14"></path>
                                 <path d="M5 12l14 0"></path>
                               </svg>
                             </button>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
+                          </td>
+                        </tr>
+                      </tfoot>
+                    </table>
                   </div>
                 </div>
               </div>
@@ -804,6 +788,13 @@
               <option value="platform">Platform Role</option>
               <option value="workspace">Workspace Role</option>
               <option value="csp">CSP Role</option>
+            </select>
+          </div>
+          <!-- Workspace Role 일 때만 표시: 역할을 부여할 워크스페이스 -->
+          <div class="mb-3 d-none" id="role-mapping-workspace-group">
+            <label class="form-label required">Workspace</label>
+            <select class="form-select" id="role-mapping-workspace">
+              <option value="">Select workspace</option>
             </select>
           </div>
           <div class="mb-3">

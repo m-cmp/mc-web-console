@@ -55,6 +55,26 @@ function syncSessionTokens() {
   webconsolejs['common/storage/sessionstorage'].setSessionCurrentUserRefreshToken();
 }
 
+// Copies the token cookies into sessionStorage when the page opens.
+// The front server may have refreshed the tokens and set new cookies while serving the page (WEB-BUG-026),
+// so sessionStorage can hold older tokens. Each value is copied only when its cookie exists.
+export function syncSessionTokensFromCookies() {
+  if (!webconsolejs || !webconsolejs['common/storage/sessionstorage']) {
+    return;
+  }
+
+  try {
+    if (getAccessTokenFromCookie()) {
+      webconsolejs['common/storage/sessionstorage'].setSessionCurrentUserToken();
+    }
+    if (getRefreshTokenFromCookie()) {
+      webconsolejs['common/storage/sessionstorage'].setSessionCurrentUserRefreshToken();
+    }
+  } catch (e) {
+    console.warn('[authcookie] session token sync failed');
+  }
+}
+
 function hasValidAuthTokens() {
   const accessToken = getAccessTokenFromCookie();
   const refreshToken = getRefreshTokenFromCookie();
