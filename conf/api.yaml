@@ -3,20 +3,20 @@
 
 services:
   mc-infra-connector:
-    version: 0.13.0
-    baseurl: http://15.164.139.37:1024/spider
+    version: 0.14.1
+    baseurl: http://mc-infra-connector:1024/spider
     auth:
       type: basic
       username:
       password:
   mc-iam-manager:
-    version: 0.7.3
-    baseurl: http://15.164.139.37:5000
+    version: 0.7.4
+    baseurl: http://mc-iam-manager:5000
     auth:
       type: bearer
   mc-infra-manager:
-    version: 0.13.3
-    baseurl: http://15.164.139.37:1323/tumblebug
+    version: 0.14.1
+    baseurl: http://mc-infra-manager:1323/tumblebug
     auth:
       type: basic
       username: default
@@ -28,11 +28,11 @@ services:
       type: bearer
   mc-observability:
     version: main
-    baseurl: http://15.164.139.37:18080
+    baseurl: http://mc-observability-manager:18080
     auth:
   mc-observability-fe:
     version: main
-    baseurl: https://15.164.139.37:18081
+    baseurl: http://mc-observability-front:18081
     auth:
   mc-application-manager:
     version: main
@@ -753,6 +753,10 @@ serviceActions:
       method: delete
       resourcePath: /api/csp-policies/id/{policyId}
       description: "CSP Policy 삭제"
+    getPolicyDocument:
+      method: get
+      resourcePath: /api/csp-policies/id/{policyId}/document
+      description: "CSP Policy 문서 조회 (DB 문서, 없으면 AWS 문서)"
     GetPoliciesByRoleId:
       method: get
       resourcePath: /api/csp-policies/role/{roleId}
@@ -1062,6 +1066,10 @@ serviceActions:
       method: get
       resourcePath: /api/users/id/{userId}/workspaces/list
       description: 특정 사용자의 워크스페이스 목록조회
+    getUserWorkspaceAndWorkspaceRolesByUserID:
+      method: get
+      resourcePath: /api/users/id/{userId}/workspaces/roles/list
+      description: 특정 사용자의 워크스페이스-역할 매핑 목록 (workspace_id, workspace_name, role_id, role_name)
     Createuser:
       method: post
       resourcePath: /api/users

@@ -37,6 +37,7 @@ import (
 // @Param       body body object false "Request payload forwarded to backend"
 // @Success     200 {object} object
 // @Failure     404 {object} model.CommonResponse
+// @Failure     503 {object} model.CommonResponse "Token verification unavailable (mc-iam-manager signing keys could not be fetched)"
 // @Router      /api/{subsystemName}/{operationId} [post]
 // @Router      /api/{subsystemName}/{operationId} [get]
 // @Router      /api/{subsystemName}/{operationId} [put]

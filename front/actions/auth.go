@@ -85,6 +85,9 @@ func UserLogout(c echo.Context) error {
 	sess.Options.MaxAge = -1
 	sess.Save(c.Request(), c.Response())
 
+	// 토큰 쿠키 삭제: 로그아웃 뒤 열려 있던 다른 탭이 남은 RefreshToken으로 다시 로그인되지 않도록
+	deleteTokenCookies(c)
+
 	// 로그아웃 페이지는 레이아웃 없이 렌더링
 	return RenderWithoutLayout(c, http.StatusOK, "pages/auth/logout.html", nil)
 }

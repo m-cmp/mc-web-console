@@ -4,6 +4,7 @@ import (
 	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
@@ -45,6 +46,17 @@ type jwkSet struct {
 // minRefetchInterval 모르는 kid로 인한 certs 재조회 최소 간격 (위조 토큰 반복 호출로 IAM에 부하를 주지 않도록)
 const minRefetchInterval = 30 * time.Second
 
+// certsFetchTimeout certs 조회 제한 시간. front 화면의 토큰 확인 제한(5초)보다 짧아야
+// 조회가 늦어질 때 front가 먼저 시간 초과로 화면을 열지 않는다.
+const certsFetchTimeout = 3 * time.Second
+
+// ErrKeysUnavailable 사용할 수 있는 공개키를 한 번도 받지 못했고 조회도 실패해 토큰을 검증할 수 없음.
+// 저장된 키가 있으면 조회에 실패해도 이 오류가 아니라 거부(401)로 처리한다.
+var ErrKeysUnavailable = errors.New("signing keys unavailable")
+
+// errUnknownKid 오류 문구에 토큰의 kid 값을 넣지 않는다 (로그에 남으므로)
+var errUnknownKid = errors.New("unknown key id")
+
 // KeySet mc-iam-manager 공개키 캐시. 서명 키 교체(kid 변경) 시 자동 재조회한다.
 type KeySet struct {
 	certsURL  string
@@ -58,7 +70,7 @@ type KeySet struct {
 func NewKeySet(certsURL string) *KeySet {
 	return &KeySet{
 		certsURL: certsURL,
-		client:   &http.Client{Timeout: 10 * time.Second},
+		client:   &http.Client{Timeout: certsFetchTimeout},
 		keys:     map[string]*rsa.PublicKey{},
 	}
 }
@@ -76,18 +88,26 @@ func (ks *KeySet) publicKey(kid string) (*rsa.PublicKey, error) {
 		return key, nil
 	}
 	if !ks.fetchedAt.IsZero() && time.Since(ks.fetchedAt) < minRefetchInterval {
-		return nil, fmt.Errorf("unknown key id: %s", kid)
+		if len(ks.keys) == 0 {
+			// 직전 조회가 실패했고 저장된 키도 없음
+			return nil, ErrKeysUnavailable
+		}
+		return nil, errUnknownKid
 	}
 	keys, err := ks.fetch()
 	ks.fetchedAt = time.Now()
 	if err != nil {
-		return nil, err
+		if len(ks.keys) == 0 {
+			return nil, fmt.Errorf("%w: %v", ErrKeysUnavailable, err)
+		}
+		// 저장된 키는 지우지 않는다. 모르는 kid는 거부한다.
+		return nil, fmt.Errorf("%w (certs refetch failed: %v)", errUnknownKid, err)
 	}
 	ks.keys = keys
 	if key, ok := ks.keys[kid]; ok {
 		return key, nil
 	}
-	return nil, fmt.Errorf("unknown key id: %s", kid)
+	return nil, errUnknownKid
 }
 
 func (ks *KeySet) fetch() (map[string]*rsa.PublicKey, error) {
@@ -131,8 +151,11 @@ func (ks *KeySet) fetch() (map[string]*rsa.PublicKey, error) {
 }
 
 // ParseIAMToken RS256 서명과 만료를 검증하고 클레임을 반환한다.
+// 공개키를 받을 수 없으면 ErrKeysUnavailable을 감싼 오류를 반환한다. 단 형식·alg·kid 없음·만료·exp 없음·nbf 오류는
+// 키가 없어도 거부 오류다. 서명하지 않은 클레임은 거부할 때만 쓰고 통과시키는 데 쓰지 않는다.
 func (ks *KeySet) ParseIAMToken(tokenString string) (*IAMClaims, error) {
-	token, err := jwt.ParseWithClaims(tokenString, &IAMClaims{}, func(token *jwt.Token) (interface{}, error) {
+	parsed := &IAMClaims{}
+	token, err := jwt.ParseWithClaims(tokenString, parsed, func(token *jwt.Token) (interface{}, error) {
 		kid, _ := token.Header["kid"].(string)
 		if kid == "" {
 			return nil, fmt.Errorf("kid header not found")
@@ -140,6 +163,11 @@ func (ks *KeySet) ParseIAMToken(tokenString string) (*IAMClaims, error) {
 		return ks.publicKey(kid)
 	}, jwt.WithValidMethods([]string{"RS256"}), jwt.WithExpirationRequired())
 	if err != nil {
+		if errors.Is(err, ErrKeysUnavailable) {
+			if verr := jwt.NewValidator(jwt.WithExpirationRequired()).Validate(parsed); verr != nil {
+				return nil, fmt.Errorf("failed to parse token: %w", verr)
+			}
+		}
 		return nil, fmt.Errorf("failed to parse token: %w", err)
 	}
 

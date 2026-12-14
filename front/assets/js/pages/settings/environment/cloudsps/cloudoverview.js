@@ -5,6 +5,11 @@ function readyzApi() {
     return webconsolejs["common/api/services/readyz_api"];
 }
 
+// 공통 결과 표시 (common/utils/resultModal.js): 단문은 notify(toast), 항목별 결과는 showResultModal
+function resultUi() {
+    return webconsolejs["common/utils/resultModal"];
+}
+
 // DOM 요소 캐싱
 const DOM = {
     cspTable: document.getElementById('csp-accounts-table'),
@@ -423,23 +428,69 @@ export async function deleteCspAccounts() {
 
 export async function validateSelectedCsp() {
     if (!AppState.csp.selectedAccount) {
-        alert('Please select an account to validate.');
+        resultUi().notify('warning', 'Please select an account to validate.');
         return;
     }
+    // 이전 검증 결과의 배지가 남거나 쌓이지 않게 먼저 지운다
+    setValidBadge(false);
     try {
-        await CspManager.validateAccount(AppState.csp.selectedAccount.id);
-        AppState.credentialValid = true;
-        // 검증 성공 상태를 상세 패널에 표시
-        const statusEl = document.getElementById('csp-info-status');
-        if (statusEl) {
-            statusEl.innerHTML += ' <span class="badge bg-teal-lt ms-1">✅ Valid</span>';
+        const response = await CspManager.validateAccount(AppState.csp.selectedAccount.id);
+        // Role 검증이 실패해도 HTTP 200 이므로 results[].valid 로 판정한다
+        const results = response?.results;
+        if (!Array.isArray(results)) {
+            throw new Error('The validation result could not be verified.');
         }
-        alert('Account credentials are valid.');
+
+        const failed = results.filter(r => r?.valid !== true);
+        if (failed.length > 0) {
+            AppState.credentialValid = false;
+            resultUi().showResultModal(
+                'CSP account validation',
+                failed.map(toFailedRoleItem),
+                `Validation failed for ${failed.length} of ${results.length} CSP Role(s).`
+            );
+            return;
+        }
+
+        // 검증할 Role 이 없을 때(빈 results)도 Init 은 허용한다 (초기 설치에는 Role 이 아직 없을 수 있다)
+        AppState.credentialValid = true;
+        if (results.length === 0) {
+            resultUi().notify('info', 'There are no CSP Roles to validate for this account.');
+            return;
+        }
+        // 검증 성공 상태를 상세 패널에 표시
+        setValidBadge(true);
+        resultUi().notify('success', 'Account credentials are valid.');
     } catch (err) {
         AppState.credentialValid = false;
         console.error('Validation failed:', err);
-        alert('Validation failed: ' + err.message);
+        // HTTP 오류는 http.js 의 공통 toast 도 같은 자리에 뜨므로 모달로 표시한다
+        resultUi().showResultModal('CSP account validation', [
+            { ok: false, label: 'Validation failed', detail: err.message },
+        ]);
     }
+}
+
+// 상세 패널의 Valid 배지 표시/제거 (항상 1개만 둔다)
+function setValidBadge(valid) {
+    document.getElementById('csp-info-valid-badge')?.remove();
+    if (valid && DOM.cspInfoStatus) {
+        DOM.cspInfoStatus.insertAdjacentHTML('beforeend',
+            ' <span class="badge bg-teal-lt ms-1" id="csp-info-valid-badge">✅ Valid</span>');
+    }
+}
+
+// 검증에 실패한 Role → 결과 모달 항목. trust_policy 는 신뢰 정책을 확인한 경우에만 있다
+function toFailedRoleItem(result) {
+    const reason = result?.error || result?.detail || 'No reason was provided.';
+    const details = [reason];
+    const trust = result?.trust_policy;
+    if (trust?.status) {
+        // error 에 이미 들어 있는 message 는 반복하지 않는다
+        const message = trust.message && !reason.includes(trust.message) ? ` - ${trust.message}` : '';
+        details.push(`Trust policy: ${trust.status}${message}`);
+    }
+    return { ok: false, label: result?.csp_role_name || 'Unknown CSP Role', detail: details.join(' | ') };
 }
 
 // ─── Readyz export 함수 ──────────────────────────────────────────────

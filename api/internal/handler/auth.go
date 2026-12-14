@@ -352,6 +352,7 @@ func signupViaMCIAM(c echo.Context, req SignupRequestBody, cfg *config.Config) e
 // @Produce     json
 // @Success     200 {object} model.CommonResponse
 // @Failure     401 {object} model.CommonResponse
+// @Failure     503 {object} model.CommonResponse "Token verification unavailable (mc-iam-manager signing keys could not be fetched)"
 // @Router      /api/auth/validate [post]
 func Validate(c echo.Context) error {
 	userID := middleware.GetUserID(c)
@@ -399,6 +400,7 @@ func storeSession(userID, accessToken string, expiresIn float64, refreshToken st
 // @Produce     json
 // @Success     200 {object} model.CommonResponse
 // @Failure     401 {object} model.CommonResponse
+// @Failure     503 {object} model.CommonResponse "Token verification unavailable (mc-iam-manager signing keys could not be fetched)"
 // @Router      /api/auth/logout [post]
 func Logout(c echo.Context) error {
 	userID := middleware.GetUserID(c)
@@ -428,6 +430,7 @@ func Logout(c echo.Context) error {
 // @Produce     json
 // @Success     200 {object} model.CommonResponse
 // @Failure     401 {object} model.CommonResponse
+// @Failure     503 {object} model.CommonResponse "Token verification unavailable (mc-iam-manager signing keys could not be fetched)"
 // @Router      /api/auth/userinfo [get]
 func UserInfo(c echo.Context) error {
 	userID := middleware.GetUserID(c)
