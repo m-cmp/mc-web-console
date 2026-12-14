@@ -256,9 +256,20 @@ func menuAccessRedirect(c echo.Context, path string) string {
 // menuAccess 메뉴 권한을 확인해 이동할 경로와 화면 처리 결과를 반환한다.
 // 로그인 직후 기본 화면(RootPathForRedirectString)이 막히면 사용자의 첫 메뉴 화면으로 보낸다
 // (Unauthorized 화면은 Back to Login 만 있어 로그인할 때마다 막히기 때문).
-// 메뉴 조회가 401이면 토큰을 한 번 더 확인한다. 401이면 갱신 화면을, 그 밖에는 화면 진입 처리표를 따르고
-// 화면을 열기로 하면 menuguard를 반복하지 않는다.
+// 메뉴 조회가 401이면 토큰을 한 번 더 확인한다(거부되면 front 서버가 갱신). 갱신했으면 새 토큰으로
+// 메뉴 확인을 한 번 더 하고, 그 밖에 화면을 열기로 하면 menuguard를 반복하지 않는다.
 func menuAccess(c echo.Context, path string) (string, pageOutcome) {
+	target, outcome := menuAccessOnce(c, path)
+	if outcome == pageRefreshed {
+		target, outcome = menuAccessOnce(c, path)
+		if outcome == pageRefreshed { // 요청당 갱신은 한 번이라 오지 않지만, 루프하지 않는다
+			outcome = pageOpen
+		}
+	}
+	return target, outcome
+}
+
+func menuAccessOnce(c echo.Context, path string) (string, pageOutcome) {
 	token, _ := c.Get("Authorization").(string)
 	if token == "" {
 		return "", pageOpen

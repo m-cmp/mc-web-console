@@ -85,9 +85,10 @@ const maxPageTokenBytes = 8 * 1024
 type pageOutcome int
 
 const (
-	pageOpen     pageOutcome = iota // 화면을 연다 (menuguard 포함)
-	pageRefresh                     // 토큰 갱신 화면을 보낸다
-	pageCanceled                    // 원래 요청이 취소됨: 화면을 만들지 않는다
+	pageOpen      pageOutcome = iota // 화면을 연다 (menuguard 포함)
+	pageRefreshed                    // 토큰을 갱신했다: 새 토큰(c의 Authorization)으로 화면을 연다
+	pageLogin                        // 로그인 화면으로 보낸다 (쿠키 삭제가 필요하면 이미 응답에 실려 있다)
+	pageCanceled                     // 원래 요청이 취소됨: 화면을 만들지 않는다
 )
 
 // logPageAuth 새 로그에는 reason, status, path(%q)만 남긴다. 토큰·query·응답 본문·오류 원문은 남기지 않는다.
@@ -95,13 +96,14 @@ func logPageAuth(reason string, status int, path string) {
 	log.Printf("[PageAuth] reason=%s status=%d path=%q", reason, status, path)
 }
 
-// checkPageToken 화면 진입 처리표에 따라 사용자 토큰을 확인한다. 결과는 저장하지 않는다.
+// checkPageToken 화면 진입 처리표에 따라 사용자 토큰을 확인하고, 거부되면 front 서버가 갱신한다.
+// 확인 결과는 저장하지 않는다.
 func checkPageToken(c echo.Context) pageOutcome {
 	path := c.Request().URL.Path
 	token, _ := c.Get("Authorization").(string)
 	if strings.TrimSpace(token) == "" || strings.ContainsFunc(token, unicode.IsControl) || len(token) > maxPageTokenBytes {
 		logPageAuth("invalid_token", 0, path)
-		return pageRefresh
+		return refreshPageToken(c, path)
 	}
 
 	ctx, cancel := context.WithTimeout(c.Request().Context(), pageVerifyTimeout)
@@ -119,11 +121,11 @@ func checkPageToken(c echo.Context) pageOutcome {
 		return pageOpen
 	case code == http.StatusUnauthorized:
 		logPageAuth("invalid_token", code, path)
-		return pageRefresh
+		return refreshPageToken(c, path)
 	case code == http.StatusBadRequest || code == http.StatusRequestEntityTooLarge ||
 		code == http.StatusRequestURITooLong || code == http.StatusRequestHeaderFieldsTooLarge:
 		logPageAuth("rejected_request", code, path)
-		return pageRefresh
+		return refreshPageToken(c, path)
 	case code >= 500:
 		logPageAuth("api_error", code, path)
 		return pageOpen
@@ -134,13 +136,14 @@ func checkPageToken(c echo.Context) pageOutcome {
 }
 
 // requireVerifiedPage /webconsole 화면 라우트 미들웨어. 화면 GET마다 토큰을 확인한다.
-// 401이면 같은 URL에서 레이아웃 없는 갱신 화면을 401로 응답하고, API 장애·설정 불일치면 화면을 연다
+// 거부되면 front 서버가 RefreshToken 쿠키로 갱신해 쿠키를 다시 설정하고 같은 요청에서 화면을 연다.
+// 갱신할 수 없으면 로그인 화면으로 보내고, API 장애·설정 불일치면 화면을 연다
 // (데이터 API는 따로 토큰을 확인하고, 원격 명령·업로드는 requireVerifiedUser가 막는다).
 func requireVerifiedPage(next echo.HandlerFunc) echo.HandlerFunc {
 	return func(c echo.Context) error {
 		switch checkPageToken(c) {
-		case pageRefresh:
-			return renderSessionRefresh(c)
+		case pageLogin:
+			return redirectPageLogin(c)
 		case pageCanceled:
 			return nil
 		}
@@ -148,8 +151,8 @@ func requireVerifiedPage(next echo.HandlerFunc) echo.HandlerFunc {
 	}
 }
 
-// renderSessionRefresh 토큰 갱신 화면. navbar·sidebar가 없어 데이터 API나 주기적 갱신을 먼저 부르지 않는다.
-func renderSessionRefresh(c echo.Context) error {
+// redirectPageLogin 갱신할 수 없는 화면 요청을 로그인 화면으로 보낸다.
+func redirectPageLogin(c echo.Context) error {
 	c.Response().Header().Set("Cache-Control", "no-store")
-	return RenderWithoutLayout(c, http.StatusUnauthorized, "session-refresh.html", nil)
+	return c.Redirect(http.StatusSeeOther, "/auth/login")
 }
