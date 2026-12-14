@@ -1,3 +1,4 @@
+import { buildPostScript, getPostScriptPhases } from "../../../common/utils/postScript.js";
 import { TabulatorFull as Tabulator } from "tabulator-tables";
 
 // navBar에 있는 object인데 직접 handling(onchange)
@@ -2959,16 +2960,15 @@ function transformPolicyResponse(resp) {
       const {
         actionType = '',
         placementAlgo = '',
-        postCommands = [],
         nodeGroupDynamicReq = {}
       } = autoAction;
 
-      // postCommands는 다단계 phase 배열(cb-tumblebug v0.12.29+).
+      // postScript는 다단계 phase 배열.
       // 현재 화면은 단일 명령만 표시하므로 첫 phase를 읽는다.
       const {
         command = [],
         userName = ''
-      } = (postCommands[0] || {});
+      } = (getPostScriptPhases(autoAction)[0] || {});
 
       const {
         imageId: commonImage = '',
@@ -3429,10 +3429,8 @@ function buildPolicyRequestData(data) {
       autoAction: {
         actionType: data.actionType,
         placementAlgo: data.placementAlgo,
-        // 명령이 있을 때만 phase 1개로 전송 (cb-tumblebug v0.12.29+ postCommands 배열 구조)
-        ...(data.command ? {
-          postCommands: [{ command: [data.command], userName: data.userName || "cb-user" }]
-        } : {}),
+        // 명령이 있을 때만 phase 1개로 전송
+        ...buildPostScript(data.command ? [data.command] : [], data.userName || "cb-user"),
         nodeGroupDynamicReq: {
           imageId: data.commonImage,
           specId: data.commonSpec,
