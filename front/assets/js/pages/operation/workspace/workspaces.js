@@ -1,5 +1,6 @@
 import { TabulatorFull as Tabulator } from "tabulator-tables";
 import TomSelect from 'tom-select';
+import { notify, showResultModal } from "../../../common/utils/resultModal.js";
 
 var checked_array = [];
 var checked_projects_array = [];
@@ -1179,20 +1180,60 @@ export async function addUserModalInit() {
   modal.show();
 }
 
+// 멤버 추가 실패 사유. 직접 배정은 워크스페이스당 1개라 이미 역할이 있으면 IAM 이 409 를 준다 (mc-iam-manager 1.0)
+function addMemberErrorDetail(error) {
+  const body = error.response?.data?.responseData;
+  if (body?.errorCode === 'already_assigned') {
+    return 'Already has this role in the workspace.';
+  }
+  if (body?.errorCode === 'role_conflict') {
+    return `Already has role "${body.currentRole?.roleName || 'another role'}" in the workspace. The role was not changed.`;
+  }
+  return body?.error || error.message || 'Unknown error';
+}
+
 export async function assignUser() {
-  var usersSelector = document.getElementById('user-modal-add-userselector');
-  var roleId = document.getElementById('user-modal-add-roleselector').value;
-  var users = Array.from(usersSelector.selectedOptions, option => option.value);
-  if (!roleId) {
-    webconsolejs["common/util"].showToast("Please select a role.", 'error');
+  const usersSelector = document.getElementById('user-modal-add-userselector');
+  const roleId = document.getElementById('user-modal-add-roleselector').value;
+  const users = Array.from(usersSelector.selectedOptions, option => ({ id: option.value, name: option.text }));
+  if (users.length === 0) {
+    notify('error', 'Please select a user.');
     return;
   }
-  for (const user of users) {
-    await webconsolejs["common/api/services/workspace_api"].createWorkspaceUserRoleMappingByName(currentClickedWorkspaceId, roleId, user);
+  if (!roleId) {
+    notify('error', 'Please select a role.');
+    return;
   }
-  const modal = bootstrap.Modal.getInstance(document.getElementById('user-modal-add'));
-  if (modal) modal.hide();
-  await setWokrspaceUserTableData(currentClickedWorkspaceId);
+
+  // 한 사용자가 실패해도 나머지는 계속 추가하고, 결과는 사용자별로 보여 준다
+  const workspaceId = currentClickedWorkspaceId;
+  const results = [];
+  for (const user of users) {
+    try {
+      const body = await webconsolejs["common/api/services/workspace_api"].createWorkspaceUserRoleMappingByName(
+        workspaceId, roleId, user.id, { silentErrors: true });
+      const warnings = body?.warnings || [];
+      results.push({ ok: warnings.length ? 'warn' : true, label: user.name, detail: warnings.join(' ') });
+    } catch (error) {
+      console.error('Failed to add workspace member:', user.id, error);
+      results.push({ ok: false, label: user.name, detail: addMemberErrorDetail(error) });
+    }
+  }
+
+  const modalEl = document.getElementById('user-modal-add');
+  const modal = bootstrap.Modal.getInstance(modalEl);
+  if (modal) {
+    const hidden = new Promise(resolve => modalEl.addEventListener('hidden.bs.modal', resolve, { once: true }));
+    modal.hide();
+    await hidden;
+  }
+  const added = results.filter(r => r.ok !== false).length;
+  if (results.every(r => r.ok === true)) {
+    notify('success', `${added} member(s) added.`);
+  } else {
+    showResultModal('Add Members', results, `${added} of ${results.length} member(s) added.`);
+  }
+  await setWokrspaceUserTableData(workspaceId);
 }
 
 export async function deassignUser() {
