@@ -39,6 +39,10 @@ func main() {
 
 	// RegistryCache 초기화 (TTL 60초 Passive 캐시)
 	cfg.RegistryCache = service.NewRegistryCache(60 * time.Second)
+	// 레지스트리 조회 인증 방식 (서비스 계정 env가 있으면 서비스 계정, 없으면 요청 사용자 토큰). self 모드는 출력 없음
+	if msg := service.SetupRegistryTokenSource(cfg); msg != "" {
+		log.Println(msg)
+	}
 
 	// JWT 시크릿 키 설정 (환경 변수에서 로드, 없으면 기본값)
 	jwtSecret := os.Getenv("MC_WEB_CONSOLE_JWT_SECRET")
