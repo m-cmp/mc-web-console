@@ -1,6 +1,7 @@
 package config
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"os"
@@ -35,8 +36,10 @@ type RegistryCacheInterface interface {
 	GetBaseURL(subsystem, operationId string) string
 	// GetActionSpec 캐시의 ServiceActions에서 ActionSpec 반환. nil 이면 api.yaml ActionSpec 사용.
 	GetActionSpec(subsystem, operationId string) *ActionSpec
-	// GetAllServices 캐시의 전체 서비스 목록 반환. 캐시 없음/만료이면 nil 반환.
+	// GetAllServices 캐시의 전체 서비스 목록 반환. 캐시 없음이면 nil 반환.
 	GetAllServices() map[string]Service
+	// Refresh 캐시가 비었거나 만료됐으면 fetch로 다시 조회한다(동시 요청은 한 번으로 묶고, 실패하면 재시도 간격을 둔다).
+	Refresh(ctx context.Context, fetch func(ctx context.Context) (interface{}, error)) error
 	Store(responseData interface{})
 	Invalidate()
 }

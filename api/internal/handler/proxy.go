@@ -70,15 +70,19 @@ func SubsystemAnyController(c echo.Context) error {
 		return handleLocalAvailableMenus(c, cfg)
 	}
 
+	// MCIAM_USE=true이면 캐시가 비었거나 만료일 때 ListMcmpApisServices 갱신 (요청당 최대 1회).
+	// 동시 요청 묶음·실패 재시도 간격은 RegistryCache가 맡고, 실패 로그도 캐시가 조회할 때만 남긴다.
+	// 레지스트리 관리 API(ListMcmpApisServices 자체 등)는 캐시를 쓰지 않으므로 미리 조회하지 않는다.
+	if cfg.MCIAM.Use && cfg.RegistryCache != nil && usesRegistryCache(subsystemName, operationId) {
+		_ = ensureRegistryCache(cfg, c)
+	}
+
 	// api.yaml에서 기본 Service + ActionSpec 조회 (fallback 및 Auth 설정 소스)
 	service, actionSpec, err := cfg.ApiSpec.GetAction(subsystemName, operationId)
 	if err != nil {
 		// MCIAM_USE=true이면 RegistryCache에서 ActionSpec 조회 시도
 		// (mc-iam-manager 레지스트리에만 있고 api.yaml에 없는 action 대응)
 		if cfg.MCIAM.Use && cfg.RegistryCache != nil {
-			if allSvcs := cfg.RegistryCache.GetAllServices(); allSvcs == nil {
-				_ = refreshRegistryCache(cfg, c)
-			}
 			if cachedSpec := cfg.RegistryCache.GetActionSpec(subsystemName, operationId); cachedSpec != nil {
 				if svc, svcErr := cfg.ApiSpec.GetService(subsystemName); svcErr == nil {
 					service = svc
@@ -92,16 +96,6 @@ func SubsystemAnyController(c echo.Context) error {
 			log.Printf("GetAction error: subsystem=%s operationId=%s err=%v", subsystemName, operationId, err)
 			msg := fmt.Sprintf("API not found: %s/%s (%s)", subsystemName, operationId, err.Error())
 			return c.JSON(http.StatusNotFound, model.CommonResponseStatusNotFound(msg))
-		}
-	}
-
-	// MCIAM_USE=true이고 캐시가 비어 있으면 ListMcmpApisServices 자동 갱신
-	// (UpdateFrameworkService 후 invalidate된 캐시를 복원)
-	if cfg.MCIAM.Use && cfg.RegistryCache != nil {
-		if allSvcs := cfg.RegistryCache.GetAllServices(); allSvcs == nil {
-			if err := refreshRegistryCache(cfg, c); err != nil {
-				log.Printf("[SubsystemAnyController] cache refresh failed: %v", err)
-			}
 		}
 	}
 
