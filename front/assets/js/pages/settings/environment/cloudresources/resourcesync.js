@@ -14,6 +14,7 @@ const AppState = {
   // { mode: 'all'|'partial', connections: string[], resourceTypes: string[] }
   queryScope: null,
   queryScopeStale: false, // Query 이후 Search Conditions가 바뀌면 true → 재조회 전까지 Run Sync 차단
+  syncRunning: false,     // Run Sync 요청이 끝날 때까지 true → 버튼 잠금·중복 실행 차단
 
   // Resources 탭 (구 CSP Overview)
   resUnmanaged: [],     // onCspOnly
@@ -440,7 +441,7 @@ function renderSyncTarget() {
   const scope = AppState.queryScope;
 
   warn.style.display = scope && AppState.queryScopeStale ? '' : 'none';
-  btn.disabled = !scope || AppState.queryScopeStale;
+  btn.disabled = !scope || AppState.queryScopeStale || AppState.syncRunning;
 
   if (!scope) {
     el.textContent = 'Run Query first. Sync targets the queried Connections (or the rows selected in the status table).';
@@ -503,7 +504,27 @@ function describeFilter(filter) {
   return [filter.provider, filter.region, filter.zone].filter(Boolean).join('/');
 }
 
+// tumblebug 은 미등록 Node 를 "<prefix>-<CSP 인스턴스 ID>" 이름의 Infra 로 등록한다.
+// prefix 가 비면 "-i-..." 가 되어 이름 규칙(첫 글자 문자, 끝 '-' 불가)에 걸리므로 실행 전에 검사한다.
+const INFRA_PREFIX_RE = /^[a-z]([a-z0-9-]*[a-z0-9])?$/;
+const INFRA_PREFIX_MAX = 30;
+
+function readInfraNamePrefix() {
+  const input = document.getElementById('sync-infra-prefix');
+  const errEl = document.getElementById('sync-infra-prefix-error');
+  const value = input.value.trim();
+  let error = '';
+  if (!value) error = 'Enter an Infra name prefix.';
+  else if (value.length > INFRA_PREFIX_MAX) error = `Use ${INFRA_PREFIX_MAX} characters or fewer.`;
+  else if (!INFRA_PREFIX_RE.test(value)) error = 'Start with a lowercase letter, use only lowercase letters, digits and \'-\', and do not end with \'-\'.';
+  input.classList.toggle('is-invalid', !!error);
+  errEl.textContent = error;
+  if (error) { input.focus(); return null; }
+  return value;
+}
+
 window.syncExecute = async function () {
+  if (AppState.syncRunning) return;
   if (!AppState.queryScope || AppState.queryScopeStale) { alert('Run Query first. Sync targets the queried Connections.'); return; }
   const nsId = document.getElementById('sync-ns').value;
   if (!nsId) { alert('Please select a Namespace first.'); return; }
@@ -522,6 +543,13 @@ window.syncExecute = async function () {
     types = ALL_SYNC_TYPES.slice();
   }
 
+  // 스케줄 생성(scheduleSubmitCreate)과 같이 Node 를 등록할 때만 prefix 를 보낸다
+  let infraNamePrefix;
+  if (types.includes('node')) {
+    infraNamePrefix = readInfraNamePrefix();
+    if (!infraNamePrefix) return;
+  }
+
   // 대상: 표 선택 행 → Query 조회 범위 → (Query All 일 때만) 전체
   const targetConns = getSyncTargetConnections();
   const filters = targetConns ? buildFilters(targetConns) : [{}];
@@ -530,8 +558,20 @@ window.syncExecute = async function () {
     ? `${targetConns.length} Connection(s)\n  ${targetConns.join('\n  ')}`
     : 'All Connections';
 
-  if (!confirm(`Running sync.\nNS: ${nsId}\nTarget: ${targetDesc}\nResource Type: ${types.join(', ')}\n\nDo you want to continue?`)) return;
+  if (!confirm(`Running sync.\nNS: ${nsId}\nTarget: ${targetDesc}\nResource Type: ${types.join(', ')}${infraNamePrefix ? `\nInfra name prefix: ${infraNamePrefix}` : ''}\n\nDo you want to continue?`)) return;
 
+  // confirm 직후(첫 await 전) 잠가야 연속 클릭이 두 번째 요청을 만들지 못한다
+  AppState.syncRunning = true;
+  renderSyncTarget();
+  try {
+    await runSync(nsId, filters, types, infraNamePrefix);
+  } finally {
+    AppState.syncRunning = false;
+    renderSyncTarget();
+  }
+};
+
+async function runSync(nsId, filters, types, infraNamePrefix) {
   const statusEl = document.getElementById('sync-exec-status');
   statusEl.className = 'text-secondary small';
   statusEl.textContent = `Running sync... (${filters.length} requests)`;
@@ -542,7 +582,7 @@ window.syncExecute = async function () {
 
   for (const filter of filters) {
     try {
-      const result = await api().registerCspNativeResources(nsId, filter, types);
+      const result = await api().registerCspNativeResources(nsId, infraNamePrefix ? { ...filter, infraNamePrefix } : filter, types);
       AppState.lastSyncResult.push({ success: true, filter, data: result });
       const ov = result?.registerationOverview || {};
       totalFailed    += ov.failed || 0;
@@ -560,7 +600,7 @@ window.syncExecute = async function () {
   // 마지막 탭은 NS Sync 이므로 위치가 아니라 대상 탭으로 찾는다
   const resultTabLink = document.querySelector('#sync-tabs .nav-link[onclick*="\'result\'"]');
   syncShowTab('result', resultTabLink);
-};
+}
 
 // ── 결과 탭 ───────────────────────────────────────────────────────────────────
 

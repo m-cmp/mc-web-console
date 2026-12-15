@@ -221,6 +221,14 @@
                   </div>
                 </div>
 
+                <!-- Infra 이름 접두어: 미등록 Node 를 등록할 때 tumblebug 이 "<prefix>-<CSP 인스턴스 ID>" 로 Infra 를 만든다 -->
+                <div class="col-md-4">
+                  <label class="form-label" for="sync-infra-prefix">Infra Name Prefix (for Node)</label>
+                  <input type="text" id="sync-infra-prefix" class="form-control" value="csp" maxlength="30" oninput="this.classList.remove('is-invalid')">
+                  <div id="sync-infra-prefix-error" class="invalid-feedback"></div>
+                  <div class="form-hint">Unregistered Nodes are registered to an Infra named &lt;prefix&gt;-&lt;CSP instance ID&gt;.</div>
+                </div>
+
                 <!-- 실행 버튼 -->
                 <div class="col-12 d-flex gap-2 align-items-center">
                   <button id="sync-exec-btn" class="btn btn-primary" onclick="syncExecute()" disabled>
