@@ -192,7 +192,7 @@ const configurator = {
         mangle: {
           keep_fnames: true
         },
-        output: {
+        format: {
           comments: false,
         },
       },
