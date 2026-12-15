@@ -504,14 +504,15 @@ function describeFilter(filter) {
   return [filter.provider, filter.region, filter.zone].filter(Boolean).join('/');
 }
 
-// tumblebug 은 미등록 Node 를 "<prefix>-<CSP 인스턴스 ID>" 이름의 Infra 로 등록한다.
-// prefix 가 비면 "-i-..." 가 되어 이름 규칙(첫 글자 문자, 끝 '-' 불가)에 걸리므로 실행 전에 검사한다.
+// tumblebug 은 미등록 Node 를 "<prefix>-<CSP 인스턴스 ID>"(infraFlag=y 면 prefix 그대로) 이름의 Infra 로 등록한다.
+// prefix 가 비거나 이름 규칙(첫 글자 문자, 끝 '-' 불가)을 어기면 등록이 실패하므로 요청 전에 검사한다.
+// Run Sync 와 스케줄 생성이 같이 쓴다.
 const INFRA_PREFIX_RE = /^[a-z]([a-z0-9-]*[a-z0-9])?$/;
 const INFRA_PREFIX_MAX = 30;
 
-function readInfraNamePrefix() {
-  const input = document.getElementById('sync-infra-prefix');
-  const errEl = document.getElementById('sync-infra-prefix-error');
+function readInfraNamePrefix(inputId, errorId) {
+  const input = document.getElementById(inputId);
+  const errEl = document.getElementById(errorId);
   const value = input.value.trim();
   let error = '';
   if (!value) error = 'Enter an Infra name prefix.';
@@ -546,7 +547,7 @@ window.syncExecute = async function () {
   // 스케줄 생성(scheduleSubmitCreate)과 같이 Node 를 등록할 때만 prefix 를 보낸다
   let infraNamePrefix;
   if (types.includes('node')) {
-    infraNamePrefix = readInfraNamePrefix();
+    infraNamePrefix = readInfraNamePrefix('sync-infra-prefix', 'sync-infra-prefix-error');
     if (!infraNamePrefix) return;
   }
 
@@ -1194,7 +1195,6 @@ window.scheduleSubmitCreate = async function () {
   const types          = Array.from(document.querySelectorAll('.modal-type-cb:checked')).map(c => c.value);
   const interval       = parseInt(document.getElementById('modal-interval').value) || 60;
   const nodeOn         = types.includes('node');
-  const infraPrefix    = document.getElementById('modal-mci-prefix').value.trim();
 
   if (!nsId)           { alert('Please select a Namespace.');  return; }
   if (!connectionName) { alert('Please select a Connection.'); return; }
@@ -1204,6 +1204,13 @@ window.scheduleSubmitCreate = async function () {
   if (missing.length > 0) {
     alert('Some resource types require others to be selected together:\n\n' + missing.join('\n'));
     return;
+  }
+
+  // Node 포함 시 infraFlag=y 라 tumblebug 이 prefix 를 Infra 이름으로 그대로 쓴다(빈 값·규칙 위반이면 실행마다 실패)
+  let infraPrefix;
+  if (nodeOn) {
+    infraPrefix = readInfraNamePrefix('modal-mci-prefix', 'modal-mci-prefix-error');
+    if (!infraPrefix) return;
   }
 
   try {

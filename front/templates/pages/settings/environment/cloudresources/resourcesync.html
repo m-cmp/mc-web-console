@@ -499,7 +499,9 @@
         </div>
         <div class="mb-3" id="modal-mci-group" style="display:none">
           <label class="form-label">Infra Name Prefix (for Node)</label>
-          <input type="text" id="modal-mci-prefix" class="form-control" value="csp">
+          <input type="text" id="modal-mci-prefix" class="form-control" value="csp" maxlength="30" oninput="this.classList.remove('is-invalid')">
+          <div id="modal-mci-prefix-error" class="invalid-feedback"></div>
+          <div class="form-hint">Nodes are registered to an Infra with this name.</div>
         </div>
       </div>
       <div class="modal-footer">
