@@ -14,6 +14,21 @@ export function initServerRecommendationPmk(callbackfunction) {
 		returnFunctionPmk = callbackfunction;
 	}
 
+	// 위치(Priority location) 선택: 등록 리전 select + 접이식 지도 → #latitude-pmk/#longitude-pmk
+	const regionMapPicker = webconsolejs["common/component/regionMapPicker"];
+	if (regionMapPicker) {
+		regionMapPicker.createRegionMapPicker({
+			container: "#spec-region-picker-pmk",
+			panel: "#spec-region-picker-pmk-panel",
+			selectId: "assistRecommendSpecConnectionName-pmk",
+			latInput: "#latitude-pmk",
+			lonInput: "#longitude-pmk",
+			modal: "#spec-search-pmk",
+		});
+	} else {
+		console.error("regionMapPicker module not found");
+	}
+
 	// 팝업 열릴 때마다 선택된 provider를 배지에 표시
 	const modalEl = document.getElementById('spec-search-pmk');
 	if (modalEl) {
@@ -456,18 +471,6 @@ export async function applySpecInfoPmk() {
 	}
 }
 
-export function showRecommendSpecSettingPmk(value) {
-	if (value === "seoul") {
-		$("#latitude-pmk").val("37.532600")
-		$("#longitude-pmk").val("127.024612")
-	} else if (value === "london") {
-		$("#latitude-pmk").val("51.509865")
-		$("#longitude-pmk").val("-0.118092")
-	} else if (value === "newyork") {
-		$("#latitude-pmk").val("40.730610")
-		$("#longitude-pmk").val("-73.935242")
-	}
-}
 
 // PMK용 프로바이더별 필터링 기능
 export function filterByProviderPmk(provider) {
@@ -509,9 +512,6 @@ if (!webconsolejs['partials/operation/manage/k8s_serverrecommendation'].getRecom
 }
 if (!webconsolejs['partials/operation/manage/k8s_serverrecommendation'].applySpecInfoPmk) {
 	webconsolejs['partials/operation/manage/k8s_serverrecommendation'].applySpecInfoPmk = applySpecInfoPmk;
-}
-if (!webconsolejs['partials/operation/manage/k8s_serverrecommendation'].showRecommendSpecSettingPmk) {
-	webconsolejs['partials/operation/manage/k8s_serverrecommendation'].showRecommendSpecSettingPmk = showRecommendSpecSettingPmk;
 }
 if (!webconsolejs['partials/operation/manage/k8s_serverrecommendation'].filterByProviderPmk) {
 	webconsolejs['partials/operation/manage/k8s_serverrecommendation'].filterByProviderPmk = filterByProviderPmk;

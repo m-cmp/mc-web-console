@@ -14,6 +14,21 @@ export function initClusterRecommendation(callbackfunction) {
 		returnFunction = callbackfunction;
 	}
 
+	// 위치(Priority location) 선택: 등록 리전 select + 접이식 지도 → #latitude/#longitude
+	const regionMapPicker = webconsolejs["common/component/regionMapPicker"];
+	if (regionMapPicker) {
+		regionMapPicker.createRegionMapPicker({
+			container: "#cluster-spec-region-picker",
+			panel: "#cluster-spec-region-picker-panel",
+			selectId: "assistRecommendSpecConnectionName",
+			latInput: "#latitude",
+			lonInput: "#longitude",
+			modal: "#cluster-spec-search",
+		});
+	} else {
+		console.error("regionMapPicker module not found");
+	}
+
 	// 팝업 열릴 때마다 provider 체크박스 초기화 (All 체크, 나머지 해제)
 	const modalEl = document.getElementById('cluster-spec-search');
 	if (modalEl) {
@@ -469,18 +484,6 @@ export async function applySpecInfo() {
 
 }
 
-export function showRecommendSpecSetting(value) {
-	if (value === "seoul") {
-		$("#latitude").val("37.532600")
-		$("#longitude").val("127.024612")
-	} else if (value === "london") {
-		$("#latitude").val("51.509865")
-		$("#longitude").val("-0.118092")
-	} else if (value === "newyork") {
-		$("#latitude").val("40.730610")
-		$("#longitude").val("-73.935242")
-	}
-}
 
 
 export function onProviderAllChangeCluster(allCheckbox) {
@@ -542,6 +545,5 @@ if (typeof webconsolejs['partials/operation/manage/clusterrecommendation'] === '
 webconsolejs['partials/operation/manage/clusterrecommendation'].initClusterRecommendation = initClusterRecommendation;
 webconsolejs['partials/operation/manage/clusterrecommendation'].getRecommendVmInfo = getRecommendVmInfo;
 webconsolejs['partials/operation/manage/clusterrecommendation'].applySpecInfo = applySpecInfo;
-webconsolejs['partials/operation/manage/clusterrecommendation'].showRecommendSpecSetting = showRecommendSpecSetting;
 webconsolejs['partials/operation/manage/clusterrecommendation'].onProviderAllChangeCluster = onProviderAllChangeCluster;
 webconsolejs['partials/operation/manage/clusterrecommendation'].onProviderCheckChangeCluster = onProviderCheckChangeCluster;

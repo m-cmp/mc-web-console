@@ -14,6 +14,21 @@ export function initServerRecommendation(callbackfunction) {
 		returnFunction = callbackfunction;
 	}
 
+	// 위치(Priority location) 선택: 등록 리전 select + 접이식 지도 → #latitude/#longitude
+	const regionMapPicker = webconsolejs["common/component/regionMapPicker"];
+	if (regionMapPicker) {
+		regionMapPicker.createRegionMapPicker({
+			container: "#spec-region-picker",
+			panel: "#spec-region-picker-panel",
+			selectId: "assistRecommendSpecConnectionName",
+			latInput: "#latitude",
+			lonInput: "#longitude",
+			modal: "#spec-search",
+		});
+	} else {
+		console.error("regionMapPicker module not found");
+	}
+
 	// 팝업 열릴 때마다 provider 체크박스 초기화 (All 체크, 나머지 해제)
 	const modalEl = document.getElementById('spec-search');
 	if (modalEl) {
@@ -577,18 +592,6 @@ export async function applySpecInfo() {
 
 }
 
-export function showRecommendSpecSetting(value) {
-	if (value === "seoul") {
-		$("#latitude").val("37.532600")
-		$("#longitude").val("127.024612")
-	} else if (value === "london") {
-		$("#latitude").val("51.509865")
-		$("#longitude").val("-0.118092")
-	} else if (value === "newyork") {
-		$("#latitude").val("40.730610")
-		$("#longitude").val("-73.935242")
-	}
-}
 
 
 // TODO: 스펙 선택 시 사용가능한 이미지의 개수가 두개 이상일 때 선택하는 UI 추가 구현 필요
@@ -678,7 +681,6 @@ if (typeof webconsolejs['partials/operation/manage/serverrecommendation'] === 'u
 webconsolejs['partials/operation/manage/serverrecommendation'].initServerRecommendation = initServerRecommendation;
 webconsolejs['partials/operation/manage/serverrecommendation'].getRecommendVmInfo = getRecommendVmInfo;
 webconsolejs['partials/operation/manage/serverrecommendation'].applySpecInfo = applySpecInfo;
-webconsolejs['partials/operation/manage/serverrecommendation'].showRecommendSpecSetting = showRecommendSpecSetting;
 webconsolejs['partials/operation/manage/serverrecommendation'].filterByProvider = filterByProvider;
 webconsolejs['partials/operation/manage/serverrecommendation'].onProviderAllChange = onProviderAllChange;
 webconsolejs['partials/operation/manage/serverrecommendation'].onProviderCheckChange = onProviderCheckChange;

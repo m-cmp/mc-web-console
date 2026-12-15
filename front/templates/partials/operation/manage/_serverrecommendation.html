@@ -26,17 +26,8 @@
               <div class="col-6">
                 <input type="hidden" id="latitude" />
                 <input type="hidden" id="longitude" />
-                <select
-                  class="form-select"
-                  id="assistRecommendSpecConnectionName"
-                  name="assistRecommendSpecConnectionName"
-                  onchange="webconsolejs['partials/operation/manage/serverrecommendation'].showRecommendSpecSetting(this.value)"
-                >
-                  <option value="">Select Region</option>
-                  <option value="seoul">Seoul</option>
-                  <option value="london">London</option>
-                  <option value="newyork">NewYork</option>
-                </select>
+                <!-- Location select + Map toggle: common/component/regionMapPicker.js -->
+                <div id="spec-region-picker"></div>
               </div>
               <div class="col-auto">
                 <a
@@ -63,6 +54,7 @@
                   </svg>
                 </a>
               </div>
+              <div class="col-12" id="spec-region-picker-panel"></div>
             </div>
           </div>
         </div>
@@ -404,4 +396,5 @@
 </div>
 <!-- add server : spec-search end -->
 
+{{ javascriptTag("common/component/regionMapPicker.js") | raw }}
 {{ javascriptTag("partials/operation/manage/serverrecommendation.js") | raw }}
