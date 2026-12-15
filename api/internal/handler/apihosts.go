@@ -96,6 +96,7 @@ func usesRegistryCache(subsystem, operationId string) bool {
 }
 
 // ensureRegistryCache IAM 모드에서 레지스트리 캐시가 비었거나 만료됐으면 ListMcmpApisServices로 갱신한다.
+// 서비스 계정(cfg.RegistryTokenSource)이 있으면 그 토큰으로, 없으면 요청 사용자 토큰으로 조회한다(하위 호환).
 // 요청당 한 번만 부른다. 조회 횟수 제어(동시 요청 묶음·실패 재시도 간격·제한 시간)는 RegistryCache.Refresh가 맡는다.
 func ensureRegistryCache(cfg *config.Config, c echo.Context) error {
 	if cfg == nil || !cfg.MCIAM.Use || cfg.RegistryCache == nil {
@@ -106,9 +107,21 @@ func ensureRegistryCache(cfg *config.Config, c echo.Context) error {
 		return fmt.Errorf("ListMcmpApisServices not found in api.yaml: %w", err)
 	}
 
-	// 조회는 요청이 끝난 뒤(백그라운드 갱신) 실행될 수 있으므로 요청 값은 지금 복사해 둔다
 	targetURL := service.BaseURL + actionSpec.ResourcePath
 	method := strings.ToUpper(actionSpec.Method)
+
+	// WEB-BUG-154: 서비스 계정이 설정돼 있으면 사용자 토큰·RefreshToken 쿠키를 쓰지 않는다
+	if ts := cfg.RegistryTokenSource; ts != nil {
+		return cfg.RegistryCache.Refresh(c.Request().Context(), func(ctx context.Context) (interface{}, error) {
+			body, err := doListMcmpApisServicesWithServiceAccount(ctx, targetURL, method, ts)
+			if err != nil {
+				return nil, err
+			}
+			return parseRegistryResponse(body)
+		})
+	}
+
+	// 조회는 요청이 끝난 뒤(백그라운드 갱신) 실행될 수 있으므로 요청 값은 지금 복사해 둔다
 	authHeader := buildAuthHeader(c, service)
 	refreshToken := ""
 	if cookie, cerr := c.Cookie("RefreshToken"); cerr == nil {
@@ -124,12 +137,42 @@ func ensureRegistryCache(cfg *config.Config, c echo.Context) error {
 		if err != nil {
 			return nil, err
 		}
-		var responseData interface{}
-		if err := json.Unmarshal(body, &responseData); err != nil {
-			return nil, fmt.Errorf("ListMcmpApisServices response parse failed: %w", err)
-		}
-		return responseData, nil
+		return parseRegistryResponse(body)
 	})
+}
+
+func parseRegistryResponse(body []byte) (interface{}, error) {
+	var responseData interface{}
+	if err := json.Unmarshal(body, &responseData); err != nil {
+		return nil, fmt.Errorf("ListMcmpApisServices response parse failed: %w", err)
+	}
+	return responseData, nil
+}
+
+// doListMcmpApisServicesWithServiceAccount 서비스 계정 토큰으로 ListMcmpApisServices 호출 (WEB-BUG-154).
+// 401 이면 그 토큰을 버리고 한 번 다시 로그인해 재시도한다. 로그인 실패도 오류로 돌려 RegistryCache 재시도 간격을 따른다.
+func doListMcmpApisServicesWithServiceAccount(ctx context.Context, targetURL, method string, ts config.ServiceTokenSource) ([]byte, error) {
+	for attempt := 0; ; attempt++ {
+		token, err := ts.Token(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("ListMcmpApisServices: %w", err)
+		}
+		resp, err := callHTTP(ctx, method, targetURL, "Bearer "+token)
+		if err != nil {
+			return nil, fmt.Errorf("ListMcmpApisServices call failed: %w", err)
+		}
+		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
+			resp.Body.Close()
+			ts.Invalidate(token)
+			log.Printf("[RegistryCache] service account token rejected (401), logging in again")
+			continue
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("ListMcmpApisServices (service account) returned %d", resp.StatusCode)
+		}
+		return io.ReadAll(resp.Body)
+	}
 }
 
 // doListMcmpApisServices ListMcmpApisServices HTTP 호출.

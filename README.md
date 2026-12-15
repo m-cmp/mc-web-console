@@ -59,6 +59,8 @@ cd mc-web-console
 cp conf/.env.sample conf/.env
 # edit conf/.env — MC_WEB_CONSOLE_* ports, Postgres connection, MC_WEB_CONSOLE_USE_IAM, etc.
 ```
+**Registry lookup account (IAM mode)** — with `MC_WEB_CONSOLE_USE_IAM=true` the API server reads the framework registry (base URLs, API list and framework credentials) from mc-iam-manager's `POST /api/mcmp-apis/list`, which mc-iam-manager allows to platformAdmin only. Set `MC_WEB_CONSOLE_IAM_SERVICE_ID` / `MC_WEB_CONSOLE_IAM_SERVICE_PASSWORD` to a platformAdmin account (in mc-admin-cli, the same values as `MC_IAM_MANAGER_PLATFORMADMIN_ID` / `MC_IAM_MANAGER_PLATFORMADMIN_PASSWORD`): the API server signs in with it (`Login` in `conf/api.yaml`), keeps the token in memory until shortly before it expires, and signs in again once if mc-iam-manager answers `401`. If either variable is empty, the registry is looked up with the requesting user's token as before, so requests from non-admin users fall back to `conf/api.yaml` until an admin's request loads the registry. The startup log says which of the two is used (the password is never logged). Self mode (`MC_WEB_CONSOLE_USE_IAM=false`) ignores both variables.
+
 `conf/api.yaml` (committed, not a `.sample`) holds the `services.<name>.baseurl` map the API server proxies to — update `services.mc-iam-manager.baseurl` / `services.mc-infra-manager.baseurl` to point at the instances you're using. Client-side (browser) access means these must be real, reachable addresses — not `localhost`/`127.0.0.1` — unless you're also running the browser on the same host.
 
 **2. Build and run**
