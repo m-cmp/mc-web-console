@@ -62,6 +62,7 @@
     "url-loader": "~4.1.0",
     "webpack": "~5.65.0",
     "webpack-cli": "^4.0.0",
+    "webpack-license-plugin": "^4.5.1",
     "webpack-livereload-plugin": "^3.0.0",
     "webpack-manifest-plugin": "^4.0.0"
   }
