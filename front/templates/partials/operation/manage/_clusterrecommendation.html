@@ -23,25 +23,11 @@
           <div class="form-group mb-2">
             <label class="form-label">Priority Option / Limit (location)</label>
             <div class="row g-2">
-              <div class="col-6">
+              <div class="col">
                 <input type="hidden" id="latitude" />
                 <input type="hidden" id="longitude" />
-                <select
-                  class="form-select"
-                  id="assistRecommendSpecConnectionName"
-                  name="assistRecommendSpecConnectionName"
-                  onchange="webconsolejs['partials/operation/manage/clusterrecommendation'].showRecommendSpecSetting(this.value)"
-                >
-                  <option value="">Select Region</option>
-                  <option value="seoul">Seoul</option>
-                  <option value="london">London</option>
-                  <option value="newyork">NewYork</option>
-                </select>
-                <!-- <select name="user[day]" class="form-select">
-                    <option value="">Select Priority</option>
-                    <option value="location">Location</option>
-                    <option value="cost">Cost</option>
-                  </select> -->
+                <!-- Location select + Map toggle: common/component/regionMapPicker.js -->
+                <div id="cluster-spec-region-picker"></div>
               </div>
               <!-- <div class="col">
                 <input
@@ -75,6 +61,7 @@
                   </svg>
                 </a>
               </div>
+              <div class="col-12" id="cluster-spec-region-picker-panel"></div>
             </div>
           </div>
         </div>
@@ -367,4 +354,5 @@
 </div>
 <!-- add server : spec-search end -->
 
+{{ javascriptTag("common/component/regionMapPicker.js") | raw }}
 {{ javascriptTag("partials/operation/manage/clusterrecommendation.js") | raw }}

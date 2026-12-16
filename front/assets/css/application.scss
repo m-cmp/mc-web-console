@@ -23,6 +23,13 @@
 // dropzone
 @import "~dropzone/dist/dropzone.css";
 
+// jsvectormap (Spec 추천 팝업 위치 지도: common/component/regionMapPicker.js)
+@import "~jsvectormap/dist/jsvectormap.css";
+// 툴팁은 body 에 붙으므로 모달(z-index 1055) 위로 올린다
+.jvm-tooltip {
+  z-index: 1090;
+}
+
 .section {
   display: none;
 }
