@@ -187,7 +187,7 @@ class RegionMapPicker {
 		this.panel.innerHTML =
 			'<div class="small text-secondary region-map-picker-selected" id="' + id + '-selected"></div>'
 			+ '<div class="region-map-picker-panel mt-2" id="' + id + '-map-panel" style="display:none">'
-			+ '<div class="region-map-picker-map border rounded" id="' + id + '-map" style="height:200px"></div>'
+			+ '<div class="region-map-picker-map border rounded" id="' + id + '-map" style="height:400px"></div>'
 			+ '<div class="d-flex flex-wrap gap-2 align-items-center small text-secondary mt-1" id="' + id + '-legend"></div>'
 			+ '<div class="small text-secondary">Click a marker to select that region, or click anywhere else on the map to use that point.</div>'
 			+ "</div>";
@@ -418,14 +418,17 @@ class RegionMapPicker {
 
 	_updatePin() {
 		if (!this.map || !this.state) return;
+		// 이전 핀을 지운다. jsvectormap 1.7 의 _markers[키] 는 { _uid, config, element } 라 config 로 찾는다
+		// (getConfig 는 없다). 리전 마커는 0..N-1 키로 처음에 만들어지고 핀은 항상 마지막 키(N)라,
+		// 핀을 지우고 다시 넣어도 새 키가 리전 마커 키와 겹치지 않는다.
 		const markers = this.map._markers || {};
-		if (this.pinConfig) {
-			const idx = Object.keys(markers).find((k) => markers[k].getConfig && markers[k].getConfig() === this.pinConfig);
-			if (idx !== undefined) this.map.removeMarkers([idx]);
-		}
+		Object.keys(markers)
+			.filter((k) => markers[k] && markers[k].config && markers[k].config.isSelectedPin)
+			.forEach((k) => this.map.removeMarkers([k]));
 		// 리전 마커와 같은 좌표면 jsvectormap 이 중복으로 보고 건너뛰므로 아주 조금 비켜 둔다
 		this.pinConfig = {
 			name: "Selected location",
+			isSelectedPin: true,
 			coords: [this.state.lat + 0.0001, this.state.lon + 0.0001],
 			style: { initial: { fill: "#d63939", r: 7, stroke: "#ffffff", strokeWidth: 3, strokeOpacity: 1 } },
 		};
