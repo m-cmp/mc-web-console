@@ -1,10 +1,42 @@
-<div class="card">
+<div class="card" id="nodegroup_server_monitoring_card">
   <div class="card-body">
-    <div id="cpu-chart" class="chart-lg"></div>
-    <div id="memory-chart" class="chart-lg"></div>
-    <div id="disk-chart" class="chart-lg"></div>
-    <div id="network-chart" class="chart-lg"></div>
+    <div class="row g-2 align-items-end mb-3" id="nodegroup_server_monitoring_controls">
+      <div class="col-auto">
+        <label class="form-label mb-1" for="nodegroup_server_monitoring_range">Range</label>
+        <select class="form-select form-select-sm" id="nodegroup_server_monitoring_range">
+          <option value="15m">Last 15 minutes</option>
+          <option value="1h" selected>Last 1 hour</option>
+          <option value="6h">Last 6 hours</option>
+          <option value="24h">Last 24 hours</option>
+        </select>
+      </div>
+      <div class="col-auto">
+        <label class="form-label mb-1" for="nodegroup_server_monitoring_interval">Interval</label>
+        <select class="form-select form-select-sm" id="nodegroup_server_monitoring_interval">
+          <option value="1m" selected>1 minute</option>
+          <option value="5m">5 minutes</option>
+          <option value="1h">1 hour</option>
+        </select>
+      </div>
+      <div class="col-auto">
+        <label class="form-label mb-1" for="nodegroup_server_monitoring_function">Aggregation</label>
+        <select class="form-select form-select-sm" id="nodegroup_server_monitoring_function">
+          <option value="mean" selected>Mean</option>
+          <option value="max">Max</option>
+          <option value="min">Min</option>
+        </select>
+      </div>
+      <div class="col-auto">
+        <button type="button" class="btn btn-sm btn-primary" id="nodegroup_server_monitoring_refresh">Refresh</button>
+      </div>
+      <div class="col text-end text-secondary small" id="nodegroup_server_monitoring_updated"></div>
+    </div>
+    <div class="alert d-none" role="alert" id="nodegroup_server_monitoring_status"></div>
+    <div id="nodegroup_server_monitoring_charts">
+      <div id="nodegroup_server_cpu_chart" class="chart-lg"></div>
+      <div id="nodegroup_server_memory_chart" class="chart-lg"></div>
+      <div id="nodegroup_server_disk_chart" class="chart-lg"></div>
+      <div id="nodegroup_server_network_chart" class="chart-lg"></div>
+    </div>
   </div>
 </div>
-{{ javascriptTag("partials/operation/manage/server_monitoring.js") | raw }}
-{{ javascriptTag("common/api/services/monitoringinfo_api.js") | raw }}

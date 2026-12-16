@@ -684,7 +684,7 @@ export async function getRegionList() {
   return response.data.responseData.region
 }
 
-export async function getCloudConnection() {
+export async function getCloudConnection(options = {}) {
 
 
   // test
@@ -696,7 +696,9 @@ export async function getCloudConnection() {
   let controller = "/api/" + "mc-infra-manager/" + "GetConnConfigList";
   let response = await webconsolejs["common/api/http"].commonAPIPost(
     controller,
-    data
+    data,
+    false,
+    options
   );
 
   return response.data.responseData.connectionconfig

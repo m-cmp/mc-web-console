@@ -1185,6 +1185,32 @@ function vmListInNodeGroup(nodeGroupId) {
 
 // Server List / Status VM 리스트에서
 // VM 한 개 클릭시 vm의 세부 정보
+// Connection 탭 지도: Node 의 location 좌표(없으면 connection 리전 좌표)를 핀으로 표시한다.
+// 탭이 숨어 있으면 크기가 0 이라 탭이 보일 때 다시 그린다.
+function showNodeConnectionMap(paneSel, data, providerName, region, zone) {
+  const mapApi = webconsolejs["common/component/regionMapPicker"];
+  const pane = document.querySelector(paneSel);
+  if (!mapApi || !pane) return;
+  const hasCoords = (l) => l && Number.isFinite(Number(l.latitude)) && Number.isFinite(Number(l.longitude))
+    && !(Number(l.latitude) === 0 && Number(l.longitude) === 0);
+  const nodeLoc = data && data.location;
+  const connLoc = data && data.connectionConfig && data.connectionConfig.regionDetail && data.connectionConfig.regionDetail.location;
+  const loc = hasCoords(nodeLoc) ? nodeLoc : (hasCoords(connLoc) ? connLoc : null);
+  const label = [String(providerName || "").toUpperCase(), region, zone].filter(Boolean).join(" · ")
+    + (loc && loc.display ? " · " + loc.display : "");
+  const mapEl = pane.querySelector(".node-location-map");
+  mapApi.showLocationMap({
+    map: mapEl,
+    caption: pane.querySelector(".node-location-caption"),
+    points: loc ? [{ lat: loc.latitude, lon: loc.longitude, label }] : [],
+  });
+  document.querySelectorAll('a[href="' + paneSel + '"]').forEach((tab) => {
+    if (tab.dataset.locationMapBound) return;
+    tab.dataset.locationMapBound = "1";
+    tab.addEventListener("shown.bs.tab", () => mapApi.refreshLocationMap(mapEl));
+  });
+}
+
 export async function vmDetailInfo(vmId) {
   currentVmId = vmId
   currentServerNodeGroupId = ""
@@ -1364,6 +1390,7 @@ export async function vmDetailInfo(vmId) {
   $("#server_connection_view_driver_name").text(driverName)
   $("#server_connection_view_region").text(providerName + " : " + region)
   $("#server_connection_view_zone").text(zone)
+  showNodeConnectionMap("#tabs-vm-connection", data, providerName, region, zone)
 
   // region zone locate
   $("#server_info_region").text(providerName + ":" + region)
@@ -1417,7 +1444,7 @@ export async function vmDetailInfo(vmId) {
   $("#server_info_vmspec_name").text(vmSpecName)
   $("#server_detail_view_server_spec").text(vmSpecName) // detail tab
 
-  webconsolejs["partials/operation/manage/server_monitoring"].monitoringDataInit()
+  webconsolejs["partials/operation/manage/server_monitoring"]?.setNodeMonitoringTarget("server", window.currentNsId, window.currentMciId, vmId)
   await renderBlockDeviceSection('default')
 }
 
@@ -1584,6 +1611,7 @@ export async function nodeGroup_vmDetailInfo(vmId) {
   $("#nodegroup_server_connection_view_driver_name").text(driverName)
   $("#nodegroup_server_connection_view_region").text(providerName + " : " + region)
   $("#nodegroup_server_connection_view_zone").text(zone)
+  showNodeConnectionMap("#tabs-nodegroupvm-connection", data, providerName, region, zone)
 
   // region zone locate
   $("#nodegroup_server_info_region").text(providerName + ":" + region)
@@ -1637,7 +1665,7 @@ export async function nodeGroup_vmDetailInfo(vmId) {
   $("#nodegroup_server_info_vmspec_name").text(vmSpecName)
   $("#nodegroup_server_detail_view_server_spec").text(vmSpecName) // detail tab
 
-  webconsolejs["partials/operation/manage/server_monitoring"].monitoringDataInit()
+  webconsolejs["partials/operation/manage/server_monitoring"]?.setNodeMonitoringTarget("nodegroup", window.currentNsId, window.currentMciId, vmId)
   await renderBlockDeviceSection('group')
 }
 

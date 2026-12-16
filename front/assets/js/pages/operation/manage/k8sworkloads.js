@@ -2634,22 +2634,6 @@ export async function deployPmkDynamic() {
     }
 }
 
-// PMK용 Spec 추천 모달 관련 함수들
-export function showRecommendSpecSettingPmk(value) {
-    if (value === "seoul") {
-        $("#latitude-pmk").val("37.532600");
-        $("#longitude-pmk").val("127.024612");
-    } else if (value === "london") {
-        $("#latitude-pmk").val("51.509865");
-        $("#longitude-pmk").val("-0.118092");
-    } else if (value === "newyork") {
-        $("#latitude-pmk").val("40.730610");
-        $("#longitude-pmk").val("-73.935242");
-    } else {
-        $("#latitude-pmk").val("");
-        $("#longitude-pmk").val("");
-    }
-}
 
 // PMK용 recommened Vm 조회 - 새로운 파일 사용
 export async function getRecommendVmInfoPmk() {
@@ -2926,7 +2910,6 @@ webconsolejs['pages/operation/manage/k8sworkloads'].onProviderChangeDynamic = on
 webconsolejs['pages/operation/manage/k8sworkloads'].showNodeGroupFormDynamic = showNodeGroupFormDynamic;
 webconsolejs['pages/operation/manage/k8sworkloads'].hideNodeGroupFormDynamic = hideNodeGroupFormDynamic;
 webconsolejs['pages/operation/manage/k8sworkloads'].deployPmkDynamic = deployPmkDynamic;
-webconsolejs['pages/operation/manage/k8sworkloads'].showRecommendSpecSettingPmk = showRecommendSpecSettingPmk;
 webconsolejs['pages/operation/manage/k8sworkloads'].getRecommendVmInfoPmk = getRecommendVmInfoPmk;
 // webconsolejs['pages/operation/manage/k8sworkloads'].applyPmkSpecInfo = applyPmkSpecInfo; // 중복 제거 - k8s_serverrecommendation.js에서 처리
 webconsolejs['pages/operation/manage/k8sworkloads'].useDefaultImageDynamic = useDefaultImageDynamic;
