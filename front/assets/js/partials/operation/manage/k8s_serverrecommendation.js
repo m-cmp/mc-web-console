@@ -65,10 +65,17 @@ function dashIfEmpty(cell) {
 	return v;
 }
 
+// 결과 표 페이지 표시: "Page 2 of 200 · 1000 results", 0건이면 "0 results"
+function specPageCounter(pageSize, currentRow, currentPage, totalRows, totalPages) {
+	if (!totalRows) return "0 results";
+	return "Page " + currentPage + " of " + totalPages + " · " + totalRows + " results";
+}
+
 function initRecommendSpecTablePmk() {
 	// MCI용(serverrecommendation.js)과 동일 — fitColumns는 가로 스크롤이 생기지 않아 fitData로 전환
 	var tableObjParams = {
 		layout: "fitData",
+		paginationCounter: specPageCounter,
 	};
 
 	var columns = [

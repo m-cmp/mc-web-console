@@ -50,10 +50,17 @@ function dashIfEmpty(cell) {
 	return v;
 }
 
+// 결과 표 페이지 표시: "Page 2 of 200 · 1000 results", 0건이면 "0 results"
+function specPageCounter(pageSize, currentRow, currentPage, totalRows, totalPages) {
+	if (!totalRows) return "0 results";
+	return "Page " + currentPage + " of " + totalPages + " · " + totalRows + " results";
+}
+
 function initRecommendSpecTable() {
 	// fitColumns는 전체 칼럼을 컨테이너 폭에 압축해 가로 스크롤이 생기지 않음 → fitData로 전환
 	var tableObjParams = {
 		layout: "fitData",
+		paginationCounter: specPageCounter,
 	};
 
 	var columns = [
