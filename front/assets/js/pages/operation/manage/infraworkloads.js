@@ -1,4 +1,5 @@
 import { buildPostCommands, getPostScriptPhases } from "../../../common/utils/postScript.js";
+import { notify } from "../../../common/utils/resultModal.js";
 import { TabulatorFull as Tabulator } from "tabulator-tables";
 
 // navBar에 있는 object인데 직접 handling(onchange)
@@ -2959,9 +2960,7 @@ function setPolicyInfoData(selectedPolicyData) {
   // --- Policy VM Item ---
   document.getElementById('vm-spec').textContent = policy.commonSpec || '-';
   document.getElementById('vm-os').textContent = policy.commonImage || '-';
-  document.getElementById('vm-disk').textContent = policy.rootDiskSize
-    ? `${policy.rootDiskSize}GB (${policy.rootDiskType})`
-    : '-';
+  document.getElementById('vm-disk').textContent = formatPolicyDisk(policy.rootDiskSize, policy.rootDiskType);
   // CSP: extract provider from commonSpec (e.g. "aws")
   document.getElementById('vm-csp').textContent = policy.commonSpec
     ? policy.commonSpec.split('+')[0]
@@ -3013,15 +3012,15 @@ function transformPolicyResponse(resp) {
         description: vmDescription = '',
         label: labelMap = {},
         name: vmName = '',
-        nodeGroupSize = ''
+        nodeGroupSize = '',
+        // rootDiskSize 0 은 CSP 기본 크기라 빈 값으로 둔다
+        rootDiskSize: rawRootDiskSize = 0,
+        rootDiskType = ''
       } = nodeGroupDynamicReq;
 
       // label 은 map(key → value). 그대로 두면 표 셀에 [object Object] 로 찍히므로 문자열로 바꾼다.
       const label = formatPolicyLabel(labelMap);
-
-      // API 응답에 없는 필드들은 기본값으로 설정
-      const rootDiskSize = '';
-      const rootDiskType = '';
+      const rootDiskSize = Number(rawRootDiskSize) > 0 ? Number(rawRootDiskSize) : '';
 
       const {
         metric = '',
@@ -3081,6 +3080,33 @@ function formatPolicyLabel(label) {
   return Object.entries(label)
     .map(([key, value]) => `${key}=${value}`)
     .join(', ');
+}
+
+// 상세 DISK 표시: "50GB (gp3)", "50GB", "gp3", 둘 다 없으면 "-"
+function formatPolicyDisk(size, type) {
+  const diskType = type && type !== 'default' ? type : '';
+  if (size) return diskType ? `${size}GB (${diskType})` : `${size}GB`;
+  return diskType || '-';
+}
+
+// Label 입력("key=value, key=value")을 map 으로 바꾼다. 비어 있으면 {}.
+// 형식이 틀리면 { error } 를 돌려준다.
+function parsePolicyLabelInput(text) {
+  const label = {};
+  const items = String(text || '').split(',').map((item) => item.trim()).filter((item) => item !== '');
+  for (const item of items) {
+    const eq = item.indexOf('=');
+    const key = eq > 0 ? item.slice(0, eq).trim() : '';
+    const value = eq > 0 ? item.slice(eq + 1).trim() : '';
+    if (!key || !value) {
+      return { error: `Invalid label "${item}". Use key=value, separated by commas (e.g. env=prod, role=worker).` };
+    }
+    if (Object.prototype.hasOwnProperty.call(label, key)) {
+      return { error: `Duplicate label key "${key}".` };
+    }
+    label[key] = value;
+  }
+  return { label };
 }
 
 // 테이블에 데이터 세팅
@@ -3404,6 +3430,7 @@ function collectPolicyData() {
     commonSpec: $("#policy_ep_commonSpecId").val() || "",
     connectionName: $("#policy_ep_connectionName").val() || "",
     description: $("#policy_ep_description").val() || "",
+    labelText: $("#policy_ep_label").val() || "",
     name: $("#policy_ep_name").val() || "",
     rootDiskSize: $("#policy_ep_root_disk_size").val() || "",
     rootDiskType: $("#policy_ep_root_disk_type").val() || "",
@@ -3467,6 +3494,13 @@ function validatePolicyData(data) {
     return false;
   }
 
+  const parsedLabel = parsePolicyLabelInput(data.labelText);
+  if (parsedLabel.error) {
+    notify("error", parsedLabel.error);
+    return false;
+  }
+  data.label = parsedLabel.label;
+
   return true;
 }
 
@@ -3484,10 +3518,8 @@ function buildPolicyRequestData(data) {
           specId: data.commonSpec,
           connectionName: data.connectionName,
           description: data.description,
-          label: {
-            "env": "test",
-            "role": "worker"
-          },
+          // Label 을 입력했을 때만 보낸다(비우면 생략 → cb-tumblebug 에서 빈 label)
+          ...(Object.keys(data.label || {}).length > 0 ? { label: data.label } : {}),
           name: data.name,
           // 비어 있으면 생략 → cb-tumblebug 기본값 0(CSP 기본 디스크 크기)
           ...(data.rootDiskSize !== "" ? { rootDiskSize: parseInt(data.rootDiskSize, 10) } : {}),
