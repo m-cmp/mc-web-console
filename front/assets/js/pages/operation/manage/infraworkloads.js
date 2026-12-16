@@ -1444,7 +1444,7 @@ export async function vmDetailInfo(vmId) {
   $("#server_info_vmspec_name").text(vmSpecName)
   $("#server_detail_view_server_spec").text(vmSpecName) // detail tab
 
-  webconsolejs["partials/operation/manage/server_monitoring"].monitoringDataInit()
+  webconsolejs["partials/operation/manage/server_monitoring"]?.setNodeMonitoringTarget("server", window.currentNsId, window.currentMciId, vmId)
   await renderBlockDeviceSection('default')
 }
 
@@ -1665,7 +1665,7 @@ export async function nodeGroup_vmDetailInfo(vmId) {
   $("#nodegroup_server_info_vmspec_name").text(vmSpecName)
   $("#nodegroup_server_detail_view_server_spec").text(vmSpecName) // detail tab
 
-  webconsolejs["partials/operation/manage/server_monitoring"].monitoringDataInit()
+  webconsolejs["partials/operation/manage/server_monitoring"]?.setNodeMonitoringTarget("nodegroup", window.currentNsId, window.currentMciId, vmId)
   await renderBlockDeviceSection('group')
 }
 
