@@ -34,15 +34,15 @@ export async function getInfluxDBMetrics(measurement, metric, range, period, nsI
   const data = {
     pathParams: {
       nsId: nsId,
-      mciId: mciId,
-      vmId: vmId,
+      infraId: mciId,
+      nodeId: vmId,
     },
     Request: {
       "measurement": measurement,
       "range": range,
       "group_time": period,
       "group_by": [
-        "vm_id"
+        "node_id"
       ],
       "limit": 20,
       "fields": [
@@ -197,8 +197,8 @@ export async function monitoringPrediction(nsId, mciId, vmId, measurement, start
   const data = {
     pathParams: {
       "nsId": nsId,
-      "mciId": mciId,
-      "vmId": vmId
+      "infraId": mciId,
+      "nodeId": vmId
     },
     queryParams: {
       "measurement": measurement,
@@ -288,8 +288,8 @@ export async function getDetectionHistory(nsId, mciId, vmId, measurement, startT
   const data = {
     pathParams: {
       "nsId": nsId,
-      "mciId": mciId,
-      "vmId": vmId
+      "infraId": mciId,
+      "nodeId": vmId
     },
     queryParams: {
       "measurement": measurement,
@@ -347,7 +347,7 @@ export async function getVMByNsMci(nsId, mciId) {
   let data = {
     pathParams: {
       nsId: nsId,
-      mciId: mciId,
+      infraId: mciId,
     },
   };
 
@@ -367,8 +367,8 @@ export async function InstallMonitoringAgent(nsId, mciId, vmId){
   let data = {
     pathParams: {
       nsId: nsId,
-      mciId: mciId,
-      vmId: vmId,
+      infraId: mciId,
+      nodeId: vmId,
     },
     request: {
       name:vmId
@@ -390,8 +390,8 @@ export async function UninstallMonitoringAgent(nsId, mciId, vmId){
   let data = {
     pathParams: {
       nsId: nsId,
-      mciId: mciId,
-      targetId: vmId,
+      infraId: mciId,
+      nodeId: vmId,
     },
   };
 
@@ -410,8 +410,8 @@ export async function GetMonitoringVM(nsId, mciId, vmId){
   let data = {
     pathParams: {
       nsId: nsId,
-      mciId: mciId,
-      vmId: vmId,
+      infraId: mciId,
+      nodeId: vmId,
     },
   };
 
@@ -430,8 +430,8 @@ export async function GetMetricitems(nsId, mciId, vmId){
   let data = {
     pathParams: {
       nsId: nsId,
-      mciId: mciId,
-      vmId: vmId,
+      infraId: mciId,
+      nodeId: vmId,
     },
   };
 
@@ -442,4 +442,38 @@ export async function GetMetricitems(nsId, mciId, vmId){
 
   return response.data.responseData
   
+}
+// ─── Infra Workloads > Node 상세 Monitoring 탭 (mc-observability 0.7.5) ───
+// 공통 오류 toast 대신 탭 안에 사유를 표시하므로 silentErrors + 로더 없음으로 호출한다.
+
+// 단일 node 의 모니터링 대상 정보 (monitoring_agent_status 포함).
+// 모니터링 대상으로 등록되지 않은 node 도 MCO 가 NOT_INSTALLED 로 응답한다.
+export async function getNodeMonitoringStatus(nsId, infraId, nodeId) {
+  const data = {
+    pathParams: { nsId: nsId, infraId: infraId, nodeId: nodeId },
+  };
+  const response = await webconsolejs["common/api/http"].commonAPIPost(
+    "/api/mc-observability/GetVM",
+    data,
+    undefined,
+    { loaderType: 'none', silentErrors: true, suppressErrorToast: true }
+  );
+  return response?.data?.responseData?.data;
+}
+
+// node 의 InfluxDB 시계열 조회. request 는 MCO MetricRequestDTO
+// (measurement, range, group_time, group_by, limit, fields[{function, field}], conditions[{key, value}]).
+// ns_id/infra_id/node_id 조건은 MCO 가 경로로 붙이므로 넣지 않는다.
+export async function getNodeMetrics(nsId, infraId, nodeId, request) {
+  const data = {
+    pathParams: { nsId: nsId, infraId: infraId, nodeId: nodeId },
+    request: request,
+  };
+  const response = await webconsolejs["common/api/http"].commonAPIPost(
+    "/api/mc-observability/GetMetricsByVMId",
+    data,
+    undefined,
+    { loaderType: 'none', silentErrors: true, suppressErrorToast: true }
+  );
+  return response?.data?.responseData?.data || [];
 }
