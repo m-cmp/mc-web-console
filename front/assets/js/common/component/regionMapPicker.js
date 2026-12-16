@@ -1,7 +1,9 @@
 // Spec 추천 팝업의 위치(Priority location) 선택 공용 컴포넌트
 //
-// 등록 리전 select(GetConnConfigList 의 regionDetail.location, Provider 별 그룹) + Map 토글 →
-// 접이식 지도(jsvectormap world_merc). 마커 클릭 = 그 리전 선택, 빈 곳 클릭 = 그 좌표 선택.
+// 위치(도시) select + Map 토글 → 접이식 지도(jsvectormap world_merc).
+// 위치 목록은 GetConnConfigList 의 regionDetail.location 을 100km 안쪽끼리 묶어 도시 단위로 한 번씩만 보여 준다
+// (같은 도시가 CSP 마다 반복되지 않게). select 는 대륙별 그룹, 지도 마커는 위치당 1개(크기 = CSP 수).
+// 마커 클릭 = 그 위치 선택, 빈 곳 클릭 = 그 좌표 선택.
 // 선택 결과는 숨은 위도·경도 input 에 넣고, 각 팝업은 그 값으로 RecommendSpec priority
 // (location / coordinateClose)를 만든다. 기본값은 서울.
 //
@@ -24,25 +26,209 @@ const PROJ_RADIUS = 6381372;
 const CUSTOM_VALUE = "__custom_point";
 const SEOUL_FALLBACK = { lat: 37.5326, lon: 127.024612, label: "Seoul" };
 
-const PROVIDER_COLORS = {
-	aws: "#ff9900",
-	azure: "#0078d4",
-	gcp: "#34a853",
-	alibaba: "#e4393c",
-	tencent: "#00a3e0",
-	ibm: "#8a3ffc",
-	ncp: "#7cb305",
-	nhn: "#5c6bc0",
-	kt: "#d63384",
-	openstack: "#ad5e00",
-};
+const LOCATION_MARKER_COLOR = "#206bc4";
+const MAX_PROVIDER_LABELS = 6;
 
-function providerColor(provider) {
-	return PROVIDER_COLORS[String(provider || "").toLowerCase()] || "#6c757d";
+// 도시 이름이 다르게 적혀도(예 Pangyo·Pyeongchon·Seoul) 이 거리 안이면 같은 위치로 합친다
+const LOCATION_MERGE_KM = 50;
+// 같은 도시의 다른 표기
+const CITY_ALIASES = {
+	"n. virginia": "Virginia",
+	"northern virginia": "Virginia",
+};
+const CONTINENT_ORDER = ["Asia Pacific", "North America", "Europe", "South America", "Middle East & Africa"];
+const PROVIDER_LABELS = {
+	aws: "AWS", azure: "Azure", gcp: "GCP", alibaba: "Alibaba", tencent: "Tencent",
+	ibm: "IBM", ncp: "NCP", nhn: "NHN", kt: "KT", openstack: "OpenStack",
+};
+// display 문자열의 지역·국가 표기 → 국가 이름(국가가 아닌 넓은 지역 표기는 null)
+const AREA_TO_COUNTRY = {
+	"usa": "USA", "us": "USA", "us east": "USA", "western us": "USA", "united states": "USA",
+	"uk": "UK", "united kingdom": "UK",
+	"china": "China", "north china": "China", "east china": "China", "south china": "China", "southwest china": "China",
+	"southeast asia": null, "asia pacific": null, "europe": null, "africa": null, "apac": null,
+	"north america": null, "south america": null, "middle east": null,
+};
+const COUNTRIES = ["South Korea", "Japan", "Singapore", "Malaysia", "Indonesia", "Philippines", "Thailand", "India",
+	"Australia", "Taiwan", "Hong Kong", "China", "USA", "Canada", "Mexico", "Brazil", "Chile", "UK", "Ireland",
+	"Germany", "France", "Italy", "Spain", "Netherlands", "Belgium", "Switzerland", "Sweden", "Finland", "Poland",
+	"Israel", "Qatar", "Saudi Arabia", "UAE", "South Africa"];
+
+function countryOf(word) {
+	const w = String(word || "").trim();
+	const k = w.toLowerCase();
+	if (Object.prototype.hasOwnProperty.call(AREA_TO_COUNTRY, k)) return { known: true, country: AREA_TO_COUNTRY[k] };
+	const c = COUNTRIES.find((x) => x.toLowerCase() === k);
+	return c ? { known: true, country: c } : { known: false, country: null };
 }
 
+// 도시 이름 정리: "Seoul(Gasan) / Pyeongchon" → "Seoul", "N. Virginia" → "Virginia"
+function cleanCity(city) {
+	let c = String(city || "").split("/")[0].replace(/\([^)]*\)/g, "").replace(/\s+/g, " ").trim();
+	const alias = CITY_ALIASES[c.toLowerCase()];
+	if (alias) c = alias;
+	return c;
+}
+
+// "South Korea (Seoul)", "Tokyo (Japan)", "Paris, France, Europe", "Osaka Japan" → { city, country }
+function parseDisplay(display) {
+	const p = parseDisplayRaw(display);
+	return { city: cleanCity(p.city), country: p.country };
+}
+
+function parseDisplayRaw(display) {
+	let s = String(display || "").replace(/\s*-\s*Local( Region)?/gi, "").replace(/\s+/g, " ").trim();
+	let m = /^(.*?)\s*\(([^)]*)\)\s*$/.exec(s);
+	if (m) {
+		const a = countryOf(m[1]);
+		if (a.known) return { city: m[2].trim(), country: a.country };
+		const b = countryOf(m[2]);
+		return { city: m[1].trim(), country: b.known ? b.country : null };
+	}
+	const parts = s.split(",").map((x) => x.trim()).filter(Boolean);
+	if (parts.length > 1) {
+		const rest = parts.slice(1).map(countryOf).filter((x) => x.known && x.country);
+		return { city: parts[0], country: rest.length ? rest[rest.length - 1].country : null };
+	}
+	const words = s.split(" ");
+	for (let n = Math.min(2, words.length - 1); n >= 1; n--) {
+		const c = countryOf(words.slice(-n).join(" "));
+		if (c.known) return { city: words.slice(0, -n).join(" "), country: c.country };
+	}
+	const whole = countryOf(s);
+	if (whole.known && whole.country) return { city: whole.country, country: null };
+	return { city: s, country: null };
+}
+
+function mostCommon(values) {
+	const count = new Map();
+	values.filter(Boolean).forEach((v) => count.set(v, (count.get(v) || 0) + 1));
+	let best = null;
+	count.forEach((n, v) => {
+		if (!best || n > best.n || (n === best.n && v.length < best.v.length)) best = { v, n };
+	});
+	return best ? best.v : "";
+}
+
+function continentOf(lat, lon) {
+	if (lon < -30) return lat < 13 ? "South America" : "North America";
+	if (lon < 65 && lat < 35) return "Middle East & Africa";
+	if (lon < 45) return "Europe";
+	return "Asia Pacific";
+}
+
+// 대표 좌표: 그 위치에서 가장 많은 CSP 리전이 쓰는 좌표(최빈). 겹치는 좌표가 없으면
+// 다른 리전들과의 거리 합이 가장 작은 리전의 좌표(좌표가 잘못된 리전 하나에 끌려가지 않게)
+function representativeCoords(members) {
+	const count = new Map();
+	members.forEach((m) => {
+		const k = m.lat.toFixed(4) + "," + m.lon.toFixed(4);
+		count.set(k, (count.get(k) || 0) + 1);
+	});
+	let mode = null;
+	count.forEach((n, k) => { if (n >= 2 && (!mode || n > mode.n)) mode = { k, n }; });
+	if (mode) {
+		const m = members.find((x) => x.lat.toFixed(4) + "," + x.lon.toFixed(4) === mode.k);
+		return { lat: m.lat, lon: m.lon };
+	}
+	// 거리 합이 같으면(리전 2개 등) display 에 나라까지 적힌 리전을 고른다(예 Stockholm, Sweden)
+	let best = null;
+	members.forEach((m) => {
+		const sum = members.reduce((acc, o) => acc + distanceKm(m.lat, m.lon, o.lat, o.lon), 0);
+		const named = parseDisplay(m.display).country ? 1 : 0;
+		if (!best || sum < best.sum - 1e-6 || (Math.abs(sum - best.sum) <= 1e-6 && named > best.named)) best = { m, sum, named };
+	});
+	return { lat: best.m.lat, lon: best.m.lon };
+}
+
+// 등록 리전을 도시(위치) 단위로 묶는다.
+// ① display 에서 뽑은 도시 이름이 같으면 한 위치 ② 이름이 달라도 대표 좌표가 LOCATION_MERGE_KM 안이면 합친다.
+// 이름이 같으면 좌표가 멀어도(데이터 오류 등) 같은 위치로 둔다.
+export function groupLocations(regions) {
+	const byCity = new Map();
+	regions.forEach((r) => {
+		const parsed = parseDisplay(r.display);
+		const city = parsed.city || r.region;
+		const k = city.toLowerCase();
+		if (!byCity.has(k)) byCity.set(k, { members: [], parsed: [] });
+		byCity.get(k).members.push(r);
+		byCity.get(k).parsed.push({ city, country: parsed.country });
+	});
+	let groups = [...byCity.values()].map((g) => ({ ...g, rep: representativeCoords(g.members) }));
+	// 가까운 이름 묶음끼리 합친다(큰 묶음 쪽으로)
+	let merged = true;
+	while (merged) {
+		merged = false;
+		groups.sort((x, y) => y.members.length - x.members.length);
+		outer:
+		for (let i = 0; i < groups.length; i++) {
+			for (let j = i + 1; j < groups.length; j++) {
+				if (distanceKm(groups[i].rep.lat, groups[i].rep.lon, groups[j].rep.lat, groups[j].rep.lon) <= LOCATION_MERGE_KM) {
+					groups[i].members.push(...groups[j].members);
+					groups[i].parsed.push(...groups[j].parsed);
+					groups[i].rep = representativeCoords(groups[i].members);
+					groups.splice(j, 1);
+					merged = true;
+					break outer;
+				}
+			}
+		}
+	}
+	const locations = groups.map((g) => {
+		const { lat, lon } = g.rep;
+		const parsed = g.parsed;
+		const city = mostCommon(parsed.map((p) => p.city)) || g.members[0].region;
+		// Singapore 처럼 도시가 곧 나라면 나라를 붙이지 않는다
+		const country = countryOf(city).known ? "" : mostCommon(parsed.map((p) => p.country));
+		const providers = [...new Set(g.members.map((m) => m.provider))]
+			.sort((a, b) => (PROVIDER_LABELS[a] || a).localeCompare(PROVIDER_LABELS[b] || b));
+		return {
+			key: "loc:" + lat.toFixed(1) + "," + lon.toFixed(1),
+			city, country,
+			continent: continentOf(lat, lon),
+			lat, lon,
+			providers,
+			members: g.members.map((m) => ({ provider: m.provider, regionId: m.region })),
+		};
+	});
+	// 나라가 빠진 위치는 같은 도시 이름을 가진 다른 위치의 나라를 빌린다(예 Osaka → Osaka, Japan)
+	locations.forEach((l) => {
+		if (l.country || countryOf(l.city).known) return;
+		const same = locations.find((o) => o !== l && o.city === l.city && o.country);
+		if (same) l.country = same.country;
+	});
+	locations.forEach((l) => { l.name = l.country ? l.city + ", " + l.country : l.city; });
+	const usedKeys = new Set();
+	locations.forEach((l) => {
+		let k = l.key;
+		for (let n = 2; usedKeys.has(k); n++) k = l.key + "#" + n;
+		l.key = k;
+		usedKeys.add(k);
+	});
+	// 이름 기준으로 묶은 뒤에도 이름이 겹치면(다른 나라의 같은 도시 이름 등) 대표 리전 ID 를 덧붙여 구분한다
+	const byName = new Map();
+	locations.forEach((l) => byName.set(l.name, (byName.get(l.name) || 0) + 1));
+	locations.forEach((l) => {
+		if (byName.get(l.name) > 1) l.name += " (" + l.members.map((m) => m.regionId).sort()[0] + ")";
+	});
+	return locations;
+}
 function providerLabel(provider) {
-	return String(provider || "").toUpperCase();
+	return PROVIDER_LABELS[provider] || String(provider || "").toUpperCase();
+}
+
+function providerSummary(providers) {
+	const labels = providers.map(providerLabel);
+	if (labels.length <= MAX_PROVIDER_LABELS) return labels.join(" · ");
+	return labels.slice(0, MAX_PROVIDER_LABELS).join(" · ") + " +" + (labels.length - MAX_PROVIDER_LABELS);
+}
+
+function memberSummary(loc) {
+	return loc.members
+		.slice()
+		.sort((a, b) => providerLabel(a.provider).localeCompare(providerLabel(b.provider)) || a.regionId.localeCompare(b.regionId))
+		.map((m) => providerLabel(m.provider) + " " + m.regionId)
+		.join(", ");
 }
 
 function el(target) {
@@ -101,19 +287,19 @@ export function regionsFromConnections(connections) {
 		a.provider === b.provider ? a.region.localeCompare(b.region) : a.provider.localeCompare(b.provider));
 }
 
-export function nearestRegion(regions, lat, lon) {
+export function nearestLocation(locations, lat, lon) {
 	let best = null;
-	(regions || []).forEach((r) => {
-		const d = distanceKm(lat, lon, r.lat, r.lon);
-		if (!best || d < best.distanceKm) best = { region: r, distanceKm: d };
+	(locations || []).forEach((l) => {
+		const d = distanceKm(lat, lon, l.lat, l.lon);
+		if (!best || d < best.distanceKm) best = { location: l, distanceKm: d };
 	});
 	return best;
 }
 
-// 기본 리전: AWS ap-northeast-2 → 이름에 Seoul 이 들어간 첫 리전 → 없으면 null(서울 좌표 사용)
-function defaultSeoulRegion(regions) {
-	return regions.find((r) => r.provider === "aws" && r.region === "ap-northeast-2")
-		|| regions.find((r) => /seoul/i.test(r.display))
+// 기본 위치: AWS ap-northeast-2 가 속한 위치 → 이름에 Seoul 이 들어간 위치 → 없으면 null(서울 좌표 사용)
+function defaultSeoulLocation(locations) {
+	return locations.find((l) => l.members.some((m) => m.provider === "aws" && m.regionId === "ap-northeast-2"))
+		|| locations.find((l) => /seoul/i.test(l.name))
 		|| null;
 }
 
@@ -154,7 +340,8 @@ class RegionMapPicker {
 		this.panel = el(opts.panel) || this.container;
 		this.selectId = opts.selectId;
 		this.regions = [];
-		this.state = null; // { type: 'region'|'point', lat, lon, key?, label? }
+		this.locations = [];
+		this.state = null; // { type: 'location'|'point', lat, lon, key?, label? }
 		this.map = null;
 		this.markerKeys = [];
 		this.pinConfig = null;
@@ -179,7 +366,7 @@ class RegionMapPicker {
 		this.container.innerHTML =
 			'<div class="input-group region-map-picker">'
 			+ '<select class="form-select" id="' + id + '" name="' + id + '" aria-label="Location">'
-			+ '<option value="" disabled>Loading regions...</option>'
+			+ '<option value="" disabled>Loading locations...</option>'
 			+ "</select>"
 			+ '<button type="button" class="btn btn-outline-secondary" id="' + id + '-map-toggle" aria-expanded="false" aria-controls="' + id + '-map-panel">'
 			+ '<i class="ti ti-map-2 me-1"></i>Map</button>'
@@ -189,7 +376,7 @@ class RegionMapPicker {
 			+ '<div class="region-map-picker-panel mt-2" id="' + id + '-map-panel" style="display:none">'
 			+ '<div class="region-map-picker-map border rounded" id="' + id + '-map" style="height:400px"></div>'
 			+ '<div class="d-flex flex-wrap gap-2 align-items-center small text-secondary mt-1" id="' + id + '-legend"></div>'
-			+ '<div class="small text-secondary">Click a marker to select that region, or click anywhere else on the map to use that point.</div>'
+			+ '<div class="small text-secondary">Click a marker to select that location, or click anywhere else on the map to use that point.</div>'
 			+ "</div>";
 		this.select = this.container.querySelector("select");
 		this.toggleBtn = this.container.querySelector("#" + CSS.escape(id) + "-map-toggle");
@@ -204,7 +391,7 @@ class RegionMapPicker {
 			const v = this.select.value;
 			if (v === CUSTOM_VALUE || v === "") return;
 			this.userChose = true;
-			this.selectRegion(v);
+			this.selectLocation(v);
 		});
 		this.toggleBtn.addEventListener("click", () => this.toggleMap());
 		const modal = el(this.opts.modal);
@@ -231,9 +418,11 @@ class RegionMapPicker {
 		try {
 			const conns = await loadConnections();
 			this.regions = regionsFromConnections(conns);
+			this.locations = groupLocations(this.regions);
 		} catch (e) {
 			console.error("regionMapPicker: failed to load connections", e);
 			this.regions = [];
+			this.locations = [];
 			this.ready = null; // 다음에 팝업을 열 때 다시 시도(지도는 목록을 받은 뒤에만 만든다)
 			this._fillSelect();
 			this._syncSelect();
@@ -251,20 +440,18 @@ class RegionMapPicker {
 	}
 
 	_fillSelect() {
-		const groups = new Map();
-		this.regions.forEach((r) => {
-			if (!groups.has(r.provider)) groups.set(r.provider, []);
-			groups.get(r.provider).push(r);
-		});
 		let html = '<option value="' + CUSTOM_VALUE + '" hidden>Custom point</option>';
-		if (this.regions.length === 0) {
-			html += '<option value="" disabled>No registered regions</option>';
+		if (this.locations.length === 0) {
+			html += '<option value="" disabled>No registered locations</option>';
 		}
-		groups.forEach((list, provider) => {
-			html += '<optgroup label="' + escapeHtml(providerLabel(provider)) + '">';
-			list.forEach((r) => {
-				html += '<option value="' + escapeHtml(r.key) + '">'
-					+ escapeHtml(r.region + (r.display ? " · " + r.display : "")) + "</option>";
+		CONTINENT_ORDER.forEach((continent) => {
+			const list = this.locations.filter((l) => l.continent === continent)
+				.sort((x, y) => x.name.localeCompare(y.name));
+			if (list.length === 0) return;
+			html += '<optgroup label="' + escapeHtml(continent) + '">';
+			list.forEach((l) => {
+				html += '<option value="' + escapeHtml(l.key) + '">'
+					+ escapeHtml(l.name + " — " + providerSummary(l.providers)) + "</option>";
 			});
 			html += "</optgroup>";
 		});
@@ -272,17 +459,16 @@ class RegionMapPicker {
 	}
 
 	_renderLegend() {
-		const providers = [...new Set(this.regions.map((r) => r.provider))];
-		this.legendEl.innerHTML = providers.map((p) =>
-			'<span class="d-inline-flex align-items-center gap-1">'
-			+ '<span class="d-inline-block rounded-circle" style="width:8px;height:8px;background:' + providerColor(p) + '"></span>'
-			+ escapeHtml(providerLabel(p)) + "</span>").join("");
+		this.legendEl.innerHTML = '<span class="d-inline-flex align-items-center gap-1">'
+			+ '<span class="d-inline-block rounded-circle" style="width:8px;height:8px;background:' + LOCATION_MARKER_COLOR + '"></span>'
+			+ '<span class="d-inline-block rounded-circle" style="width:12px;height:12px;background:' + LOCATION_MARKER_COLOR + '"></span>'
+			+ "Marker size = number of CSPs in the location</span>";
 	}
 
 	_applyDefault() {
-		const r = defaultSeoulRegion(this.regions);
-		if (r) {
-			this.selectRegion(r.key, { silent: true });
+		const l = defaultSeoulLocation(this.locations);
+		if (l) {
+			this.selectLocation(l.key, { silent: true });
 		} else {
 			this.selectPoint(SEOUL_FALLBACK.lat, SEOUL_FALLBACK.lon, { silent: true, label: SEOUL_FALLBACK.label });
 		}
@@ -313,7 +499,7 @@ class RegionMapPicker {
 		// 등록 리전을 받은 뒤, 펼쳐져 크기가 있을 때만 만든다(_load 끝에서 다시 부른다)
 		if (!this.loaded || !this.mapEl.offsetWidth) return;
 		const self = this;
-		this.markerKeys = this.regions.map((r) => r.key);
+		this.markerKeys = this.locations.map((l) => l.key);
 		this.map = new jsVectorMap({
 			selector: this.mapEl,
 			map: MAP_NAME,
@@ -326,19 +512,30 @@ class RegionMapPicker {
 				hover: { fillOpacity: 1, cursor: "crosshair" },
 			},
 			markerStyle: {
-				initial: { r: 3, stroke: "#ffffff", strokeWidth: 1, strokeOpacity: 1, fillOpacity: 0.9 },
+				initial: { fill: LOCATION_MARKER_COLOR, stroke: "#ffffff", strokeWidth: 1, strokeOpacity: 1, fillOpacity: 0.75 },
 				hover: { cursor: "pointer", fillOpacity: 1 },
 			},
-			markers: this.regions.map((r) => ({
-				name: providerLabel(r.provider) + " " + r.region + (r.display ? " · " + r.display : ""),
-				coords: [r.lat, r.lon],
-				style: { initial: { fill: providerColor(r.provider) } },
+			// 위치당 마커 1개, 크기 = 그 위치의 CSP 수
+			markers: this.locations.map((l) => ({
+				name: l.name,
+				coords: [l.lat, l.lon],
+				style: { initial: { r: 3 + l.providers.length } },
 			})),
+			onMarkerTooltipShow(event, tooltip, index) {
+				const loc = self.locations[Number(index)];
+				if (!loc) return; // 선택 위치 핀은 기본 문구
+				tooltip.text("<strong>" + escapeHtml(loc.name) + "</strong><br>"
+					+ loc.members
+						.slice()
+						.sort((a, b) => providerLabel(a.provider).localeCompare(providerLabel(b.provider)))
+						.map((m) => escapeHtml(providerLabel(m.provider) + " " + m.regionId))
+						.join("<br>"), true);
+			},
 			onMarkerClick(event, index) {
 				const key = self.markerKeys[Number(index)];
 				if (!key) return; // 선택 위치 핀
 				self.userChose = true;
-				self.selectRegion(key);
+				self.selectLocation(key);
 			},
 		});
 		this._bindMapClick();
@@ -361,13 +558,12 @@ class RegionMapPicker {
 		});
 	}
 
-	selectRegion(key, { silent } = {}) {
-		const r = this.regions.find((x) => x.key === key);
-		if (!r) return;
+	selectLocation(key, { silent } = {}) {
+		const l = this.locations.find((x) => x.key === key);
+		if (!l) return;
 		if (!silent) this.userChose = true;
-		this.state = { type: "region", key: r.key, lat: r.lat, lon: r.lon };
-		this._commit("Selected: " + providerLabel(r.provider) + " " + r.region
-			+ (r.display ? " · " + r.display : "") + " " + formatCoords(r.lat, r.lon));
+		this.state = { type: "location", key: l.key, lat: l.lat, lon: l.lon };
+		this._commit("Selected: " + l.name + " " + formatCoords(l.lat, l.lon) + " · " + memberSummary(l));
 	}
 
 	selectPoint(lat, lon, { silent, label } = {}) {
@@ -375,11 +571,10 @@ class RegionMapPicker {
 		if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
 		if (!silent) this.userChose = true;
 		this.state = { type: "point", lat, lon, label };
-		const near = nearestRegion(this.regions, lat, lon);
+		const near = nearestLocation(this.locations, lat, lon);
 		let text = (label ? label + " " : "Point ") + formatCoords(lat, lon);
 		if (near) {
-			text += " · Nearest region: " + providerLabel(near.region.provider) + " " + near.region.region
-				+ (near.region.display ? " · " + near.region.display : "")
+			text += " · Nearest location: " + near.location.name
 				+ " (" + Math.round(near.distanceKm).toLocaleString("en-US") + " km)";
 		}
 		this._commit(text);
@@ -404,7 +599,7 @@ class RegionMapPicker {
 
 	_syncSelect() {
 		if (!this.state) return;
-		if (this.state.type === "region") {
+		if (this.state.type === "location") {
 			this.select.value = this.state.key;
 			return;
 		}
@@ -419,13 +614,13 @@ class RegionMapPicker {
 	_updatePin() {
 		if (!this.map || !this.state) return;
 		// 이전 핀을 지운다. jsvectormap 1.7 의 _markers[키] 는 { _uid, config, element } 라 config 로 찾는다
-		// (getConfig 는 없다). 리전 마커는 0..N-1 키로 처음에 만들어지고 핀은 항상 마지막 키(N)라,
-		// 핀을 지우고 다시 넣어도 새 키가 리전 마커 키와 겹치지 않는다.
+		// (getConfig 는 없다). 위치 마커는 0..N-1 키로 처음에 만들어지고 핀은 항상 마지막 키(N)라,
+		// 핀을 지우고 다시 넣어도 새 키가 위치 마커 키와 겹치지 않는다.
 		const markers = this.map._markers || {};
 		Object.keys(markers)
 			.filter((k) => markers[k] && markers[k].config && markers[k].config.isSelectedPin)
 			.forEach((k) => this.map.removeMarkers([k]));
-		// 리전 마커와 같은 좌표면 jsvectormap 이 중복으로 보고 건너뛰므로 아주 조금 비켜 둔다
+		// 위치 마커와 같은 좌표면 jsvectormap 이 중복으로 보고 건너뛰므로 아주 조금 비켜 둔다
 		this.pinConfig = {
 			name: "Selected location",
 			isSelectedPin: true,
@@ -433,6 +628,14 @@ class RegionMapPicker {
 			style: { initial: { fill: "#d63939", r: 7, stroke: "#ffffff", strokeWidth: 3, strokeOpacity: 1 } },
 		};
 		this.map.addMarkers(this.pinConfig);
+		// 핀이 같은 자리의 위치 마커를 가리지 않게 마우스 이벤트를 통과시킨다(선택 위치 툴팁·재클릭 가능)
+		const after = this.map._markers || {};
+		Object.keys(after)
+			.filter((k) => after[k] && after[k].config === this.pinConfig)
+			.forEach((k) => {
+				const shape = after[k].element && after[k].element.shape;
+				if (shape && shape.node) shape.node.style.pointerEvents = "none";
+			});
 	}
 
 	getSelection() {
