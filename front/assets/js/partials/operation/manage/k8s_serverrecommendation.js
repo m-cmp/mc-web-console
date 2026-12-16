@@ -1,4 +1,5 @@
 import { TabulatorFull as Tabulator } from "tabulator-tables";
+import { notify } from "../../../common/utils/resultModal.js";
 
 var returnFunctionPmk;// popup인 경우에는 callback function으로 param을 전달해야 한다.
 var recommendTablePmk;
@@ -226,6 +227,30 @@ function updateSelectedRowsPmk(data) {
 	});
 }
 
+// Spec 조건 범위 검사: 문자열이 아니라 숫자로 비교한다(예 '16' < '8' 오판 방지). 빈 값은 검사하지 않는다.
+function isInvalidRange(minVal, maxVal) {
+	if (minVal === "" || maxVal === "" || minVal == null || maxVal == null) return false;
+	const min = Number(minVal);
+	const max = Number(maxVal);
+	return Number.isFinite(min) && Number.isFinite(max) && max < min;
+}
+
+function notifyInvalidRange(label) {
+	notify("warning", label + ": maximum value is less than minimum value.");
+}
+
+const NO_SPEC_MESSAGE = "No specs match the conditions.";
+const SPEC_SEARCH_FAILED_MESSAGE = "Failed to search specs.";
+
+// 결과 표가 비었을 때 보이는 문구를 바꾼다(0건 / 조회 실패 구분).
+// Tabulator 는 빈 표를 그릴 때마다 options.placeholder 로 문구를 새로 만들므로 옵션을 바꾸고, 지금 보이는 문구도 맞춘다.
+function setSpecTablePlaceholder(table, text) {
+	if (!table) return;
+	if (table.options) table.options.placeholder = text;
+	const el = table.element && table.element.querySelector(".tabulator-placeholder-contents");
+	if (el) el.textContent = text;
+}
+
 // PMK용 recommened Vm 조회
 export async function getRecommendVmInfoPmk() {
 	try {
@@ -249,8 +274,8 @@ export async function getRecommendVmInfoPmk() {
 		
 		// CPU 필터 (최소 4 vCPU 보장)
 		if (cpuMinVal !== "" || cpuMaxVal !== "") {
-			if (cpuMaxVal !== "" && cpuMaxVal < cpuMinVal) {
-				webconsolejs['partials/layout/modal'].commonShowDefaultModal('Invalid Range', 'Maximum value is less than the minimum value.');
+			if (isInvalidRange(cpuMinVal, cpuMaxVal)) {
+				notifyInvalidRange("vCPU");
 				return;
 			}
 			
@@ -278,8 +303,8 @@ export async function getRecommendVmInfoPmk() {
 		
 		// Memory 필터 (최소 16GB 보장)
 		if (memoryMinVal !== "" || memoryMaxVal !== "") {
-			if (memoryMaxVal !== "" && memoryMaxVal < memoryMinVal) {
-				webconsolejs['partials/layout/modal'].commonShowDefaultModal('Invalid Range', 'Maximum value is less than the minimum value.');
+			if (isInvalidRange(memoryMinVal, memoryMaxVal)) {
+				notifyInvalidRange("Memory");
 				return;
 			}
 			
@@ -307,8 +332,8 @@ export async function getRecommendVmInfoPmk() {
 		
 		// Cost 필터
 		if (costMinVal !== "" || costMaxVal !== "") {
-			if (costMaxVal !== "" && costMaxVal < costMinVal) {
-				webconsolejs['partials/layout/modal'].commonShowDefaultModal('Invalid Range', 'Maximum value is less than the minimum value.');
+			if (isInvalidRange(costMinVal, costMaxVal)) {
+				notifyInvalidRange("Cost");
 				return;
 			}
 			
@@ -390,27 +415,27 @@ export async function getRecommendVmInfoPmk() {
 			const result = await webconsolejs["common/api/services/infra_api"].mciRecommendVm(data);
 
 			if (result && result.status && result.status.code === 200) {
-				const specData = result.responseData;
+				const specData = Array.isArray(result.responseData) ? result.responseData : [];
 
 				// 전역 변수에 데이터 저장 (필터링용)
 				recommendVmSpecListObjPmk = specData;
 
-				// 테이블에 데이터 표시 (기존 MCI 방식과 동일)
-				if (specData && specData.length > 0) {
-					if (recommendTablePmk && typeof recommendTablePmk.setData === 'function') {
-						recommendTablePmk.setData(specData);
-					}
-				} else {
-					if (recommendTablePmk && typeof recommendTablePmk.setData === 'function') {
-						recommendTablePmk.setData([]);
-					}
+				// 테이블에 데이터 표시 (기존 MCI 방식과 동일). 0건이면 표 문구 + 공통 알림
+				if (recommendTablePmk && typeof recommendTablePmk.setData === 'function') {
+					setSpecTablePlaceholder(recommendTablePmk, NO_SPEC_MESSAGE);
+					await recommendTablePmk.setData(specData);
+				}
+				if (specData.length === 0) {
+					notify("warning", NO_SPEC_MESSAGE);
 				}
 			} else {
 				console.error("Failed to call PMK Spec recommendation API:", result);
 				recommendVmSpecListObjPmk = [];
 				if (recommendTablePmk && typeof recommendTablePmk.setData === 'function') {
-					recommendTablePmk.setData([]);
+					setSpecTablePlaceholder(recommendTablePmk, SPEC_SEARCH_FAILED_MESSAGE);
+					await recommendTablePmk.setData([]);
 				}
+				notify("error", SPEC_SEARCH_FAILED_MESSAGE);
 			}
 		} finally {
 			if (loadingEl) loadingEl.style.display = 'none';
@@ -420,8 +445,10 @@ export async function getRecommendVmInfoPmk() {
 		console.error("Failed to recommend PMK spec:", error);
 		recommendVmSpecListObjPmk = [];
 		if (recommendTablePmk && typeof recommendTablePmk.setData === 'function') {
+			setSpecTablePlaceholder(recommendTablePmk, SPEC_SEARCH_FAILED_MESSAGE);
 			recommendTablePmk.setData([]);
 		}
+		notify("error", SPEC_SEARCH_FAILED_MESSAGE);
 	}
 }
 

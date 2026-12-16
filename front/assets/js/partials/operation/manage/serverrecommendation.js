@@ -1,4 +1,5 @@
 import { TabulatorFull as Tabulator } from "tabulator-tables";
+import { notify } from "../../../common/utils/resultModal.js";
 
 var returnFunction;// popup인 경우에는 callback function으로 param을 전달해야 한다.
 var recommendTable;
@@ -274,6 +275,30 @@ function updateSelectedRows(data) {
 
 }
 
+// Spec 조건 범위 검사: 문자열이 아니라 숫자로 비교한다(예 '16' < '8' 오판 방지). 빈 값은 검사하지 않는다.
+function isInvalidRange(minVal, maxVal) {
+	if (minVal === "" || maxVal === "" || minVal == null || maxVal == null) return false;
+	const min = Number(minVal);
+	const max = Number(maxVal);
+	return Number.isFinite(min) && Number.isFinite(max) && max < min;
+}
+
+function notifyInvalidRange(label) {
+	notify("warning", label + ": maximum value is less than minimum value.");
+}
+
+const NO_SPEC_MESSAGE = "No specs match the conditions.";
+const SPEC_SEARCH_FAILED_MESSAGE = "Failed to search specs.";
+
+// 결과 표가 비었을 때 보이는 문구를 바꾼다(0건 / 조회 실패 구분).
+// Tabulator 는 빈 표를 그릴 때마다 options.placeholder 로 문구를 새로 만들므로 옵션을 바꾸고, 지금 보이는 문구도 맞춘다.
+function setSpecTablePlaceholder(table, text) {
+	if (!table) return;
+	if (table.options) table.options.placeholder = text;
+	const el = table.element && table.element.querySelector(".tabulator-placeholder-contents");
+	if (el) el.textContent = text;
+}
+
 // recommened Vm 조회
 export async function getRecommendVmInfo() {
 
@@ -312,8 +337,9 @@ export async function getRecommendVmInfo() {
 
 		if (acceleratorCountMin != "" || acceleratorCountMax != "") {
 
-			if (acceleratorCountMax != "" && acceleratorCountMax < acceleratorCountMin) {
-				alert("Maximum value is less than minimum value.")
+			if (isInvalidRange(acceleratorCountMin, acceleratorCountMax)) {
+				notifyInvalidRange("GPU count")
+				return
 			}
 
 			if (acceleratorCountMin === "") {
@@ -343,8 +369,9 @@ export async function getRecommendVmInfo() {
 
 		if (acceleratorMemoryMin != "" || acceleratorMemoryMax != "") {
 
-			if (acceleratorMemoryMax != "" && acceleratorMemoryMax < acceleratorMemoryMin) {
-				alert("Maximum value is less than minimum value.")
+			if (isInvalidRange(acceleratorMemoryMin, acceleratorMemoryMax)) {
+				notifyInvalidRange("GPU memory")
+				return
 			}
 
 			if (acceleratorMemoryMin === "") {
@@ -401,8 +428,9 @@ export async function getRecommendVmInfo() {
 
 	if (cpuMinVal != "" || cpuMaxVal != "") {
 
-		if (cpuMaxVal != "" && cpuMaxVal < cpuMinVal) {
-			alert("Maximum value is less than minimum value.")
+		if (isInvalidRange(cpuMinVal, cpuMaxVal)) {
+			notifyInvalidRange("vCPU")
+			return
 		}
 
 		if (cpuMinVal === "") {
@@ -431,8 +459,9 @@ export async function getRecommendVmInfo() {
 
 	if (memoryMinVal != "" || memoryMaxVal != "") {
 
-		if (memoryMaxVal != "" && memoryMaxVal < memoryMinVal) {
-			alert("Maximum value is less than minimum value.")
+		if (isInvalidRange(memoryMinVal, memoryMaxVal)) {
+			notifyInvalidRange("Memory")
+			return
 		}
 
 		if (memoryMinVal === "") {
@@ -461,8 +490,9 @@ export async function getRecommendVmInfo() {
 
 	if (costMinVal != "" || costMaxVal != "") {
 
-		if (costMaxVal != "" && costMaxVal < costMinVal) {
-			alert("Maximum value is less than minimum value.")
+		if (isInvalidRange(costMinVal, costMaxVal)) {
+			notifyInvalidRange("Cost")
+			return
 		}
 
 		if (costMinVal === "") {
@@ -534,12 +564,24 @@ export async function getRecommendVmInfo() {
 	if (loadingEl) loadingEl.style.display = 'block';
 	try {
 		var respData = await webconsolejs["common/api/services/infra_api"].mciRecommendVm(data);
-		if (respData.status.code != 200) {
+		if (!respData || !respData.status || respData.status.code != 200) {
 			console.error("RecommendSpec failed", respData)
+			setSpecTablePlaceholder(recommendTable, SPEC_SEARCH_FAILED_MESSAGE)
+			await recommendTable.setData([])
+			notify("error", SPEC_SEARCH_FAILED_MESSAGE)
 			return
 		}
-		recommendVmSpecListObj = respData.responseData
-		recommendTable.setData(recommendVmSpecListObj)
+		recommendVmSpecListObj = Array.isArray(respData.responseData) ? respData.responseData : []
+		setSpecTablePlaceholder(recommendTable, NO_SPEC_MESSAGE)
+		await recommendTable.setData(recommendVmSpecListObj)
+		if (recommendVmSpecListObj.length === 0) {
+			notify("warning", NO_SPEC_MESSAGE)
+		}
+	} catch (error) {
+		console.error("RecommendSpec failed", error)
+		setSpecTablePlaceholder(recommendTable, SPEC_SEARCH_FAILED_MESSAGE)
+		await recommendTable.setData([])
+		notify("error", SPEC_SEARCH_FAILED_MESSAGE)
 	} finally {
 		if (loadingEl) loadingEl.style.display = 'none';
 	}
