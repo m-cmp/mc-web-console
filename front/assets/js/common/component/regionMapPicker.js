@@ -333,6 +333,47 @@ function pointToCoords(map, x, y) {
 	return { lat, lon };
 }
 
+const PIN_STYLE = { fill: "#d63939", r: 7, stroke: "#ffffff", strokeWidth: 3, strokeOpacity: 1 };
+
+// 공용 세계 지도(jsvectormap world_merc). 위치 선택 팝업과 Node Connection 탭이 같이 쓴다.
+function createWorldMap(selector, options = {}) {
+	return new jsVectorMap({
+		selector,
+		map: MAP_NAME,
+		zoomButtons: true,
+		zoomOnScroll: false,
+		draggable: true,
+		showTooltip: true,
+		regionStyle: {
+			initial: { fill: "#d5dae1" },
+			hover: { fillOpacity: 1 },
+		},
+		markers: [],
+		...options,
+	});
+}
+
+// flag 가 붙은 핀을 모두 지우고 configs 로 다시 넣는다.
+// jsvectormap 1.7 의 _markers[키] 는 { _uid, config, element } 라 config 로 찾는다(getConfig 는 없다).
+// 핀은 항상 기존 마커 뒤(마지막 키)에 붙으므로 지우고 다시 넣어도 다른 마커 키와 겹치지 않는다.
+// passThrough 면 핀이 아래 마커의 툴팁·클릭을 가리지 않게 마우스 이벤트를 통과시킨다.
+function replacePins(map, flag, configs, { passThrough } = {}) {
+	const markers = map._markers || {};
+	Object.keys(markers)
+		.filter((k) => markers[k] && markers[k].config && markers[k].config[flag])
+		.forEach((k) => map.removeMarkers([k]));
+	configs.forEach((c) => { c[flag] = true; });
+	if (configs.length) map.addMarkers(configs);
+	if (!passThrough) return;
+	const after = map._markers || {};
+	Object.keys(after)
+		.filter((k) => after[k] && after[k].config && after[k].config[flag])
+		.forEach((k) => {
+			const shape = after[k].element && after[k].element.shape;
+			if (shape && shape.node) shape.node.style.pointerEvents = "none";
+		});
+}
+
 class RegionMapPicker {
 	constructor(opts) {
 		this.opts = opts;
@@ -500,13 +541,7 @@ class RegionMapPicker {
 		if (!this.loaded || !this.mapEl.offsetWidth) return;
 		const self = this;
 		this.markerKeys = this.locations.map((l) => l.key);
-		this.map = new jsVectorMap({
-			selector: this.mapEl,
-			map: MAP_NAME,
-			zoomButtons: true,
-			zoomOnScroll: false,
-			draggable: true,
-			showTooltip: true,
+		this.map = createWorldMap(this.mapEl, {
 			regionStyle: {
 				initial: { fill: "#d5dae1" },
 				hover: { fillOpacity: 1, cursor: "crosshair" },
@@ -613,29 +648,13 @@ class RegionMapPicker {
 
 	_updatePin() {
 		if (!this.map || !this.state) return;
-		// 이전 핀을 지운다. jsvectormap 1.7 의 _markers[키] 는 { _uid, config, element } 라 config 로 찾는다
-		// (getConfig 는 없다). 위치 마커는 0..N-1 키로 처음에 만들어지고 핀은 항상 마지막 키(N)라,
-		// 핀을 지우고 다시 넣어도 새 키가 위치 마커 키와 겹치지 않는다.
-		const markers = this.map._markers || {};
-		Object.keys(markers)
-			.filter((k) => markers[k] && markers[k].config && markers[k].config.isSelectedPin)
-			.forEach((k) => this.map.removeMarkers([k]));
 		// 위치 마커와 같은 좌표면 jsvectormap 이 중복으로 보고 건너뛰므로 아주 조금 비켜 둔다
 		this.pinConfig = {
 			name: "Selected location",
-			isSelectedPin: true,
 			coords: [this.state.lat + 0.0001, this.state.lon + 0.0001],
-			style: { initial: { fill: "#d63939", r: 7, stroke: "#ffffff", strokeWidth: 3, strokeOpacity: 1 } },
+			style: { initial: { ...PIN_STYLE } },
 		};
-		this.map.addMarkers(this.pinConfig);
-		// 핀이 같은 자리의 위치 마커를 가리지 않게 마우스 이벤트를 통과시킨다(선택 위치 툴팁·재클릭 가능)
-		const after = this.map._markers || {};
-		Object.keys(after)
-			.filter((k) => after[k] && after[k].config === this.pinConfig)
-			.forEach((k) => {
-				const shape = after[k].element && after[k].element.shape;
-				if (shape && shape.node) shape.node.style.pointerEvents = "none";
-			});
+		replacePins(this.map, "isSelectedPin", [this.pinConfig], { passThrough: true });
 	}
 
 	getSelection() {
@@ -658,4 +677,70 @@ export function createRegionMapPicker(opts) {
 	const picker = new RegionMapPicker(opts);
 	container.__regionMapPicker = picker;
 	return picker;
+}
+
+// 읽기 전용 위치 지도(예 Infra Node 상세의 Connection 탭).
+//   showLocationMap({ map: 지도 요소, caption: 캡션 요소, points: [{ lat, lon, label }] })
+// 좌표가 없으면 지도 대신 "Location not available". 지도 클릭으로 아무것도 바뀌지 않는다.
+// 숨은 탭에서 부르면 크기가 0 이라 그리지 않고 기억해 두었다가, 탭이 보일 때 refreshLocationMap 으로 그린다.
+// 다시 부르면 이전 핀을 지우고 새 핀만 남긴다(같은 좌표는 핀 1개).
+export function showLocationMap({ map: mapTarget, caption: captionTarget, points }) {
+	const mapEl = el(mapTarget);
+	if (!mapEl) return;
+	const valid = [];
+	const seen = new Set();
+	(points || []).forEach((p) => {
+		const lat = Number(p && p.lat);
+		const lon = Number(p && p.lon);
+		if (!Number.isFinite(lat) || !Number.isFinite(lon) || (lat === 0 && lon === 0)) return;
+		const k = lat.toFixed(4) + "," + lon.toFixed(4);
+		if (seen.has(k)) return;
+		seen.add(k);
+		valid.push({ lat, lon, label: p.label || "" });
+	});
+	mapEl.__locationState = { points: valid, caption: el(captionTarget) };
+	renderLocationMap(mapEl);
+}
+
+export function refreshLocationMap(mapTarget) {
+	const mapEl = el(mapTarget);
+	if (mapEl && mapEl.__locationState) renderLocationMap(mapEl);
+}
+
+function renderLocationMap(mapEl) {
+	const { points, caption } = mapEl.__locationState;
+	const holder = mapEl.__locationEmpty || (mapEl.__locationEmpty = (() => {
+		const d = document.createElement("div");
+		d.className = "text-secondary small py-4 text-center";
+		d.textContent = "Location not available";
+		d.style.display = "none";
+		mapEl.parentNode.insertBefore(d, mapEl);
+		return d;
+	})());
+	if (caption) {
+		caption.textContent = points.map((p) => p.label + " " + formatCoords(p.lat, p.lon)).join(" | ");
+	}
+	if (points.length === 0) {
+		mapEl.style.display = "none";
+		holder.style.display = "";
+		return;
+	}
+	holder.style.display = "none";
+	mapEl.style.display = "";
+	if (!mapEl.offsetWidth) return; // 숨은 탭: 보일 때 refreshLocationMap
+	if (!mapEl.__locationMap) {
+		mapEl.__locationMap = createWorldMap(mapEl, {});
+	} else {
+		mapEl.__locationMap.updateSize();
+	}
+	const map = mapEl.__locationMap;
+	replacePins(map, "isLocationPin", points.map((p) => ({
+		name: (p.label ? p.label + " " : "") + formatCoords(p.lat, p.lon),
+		coords: [p.lat, p.lon],
+		style: { initial: { ...PIN_STYLE } },
+	})));
+	// 핀 1개면 그 위치로 확대, 여러 개면 세계 전체 그대로
+	if (points.length === 1) {
+		map.setFocus({ coords: [points[0].lat, points[0].lon], scale: 3, animate: false });
+	}
 }
