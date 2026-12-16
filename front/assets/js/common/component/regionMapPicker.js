@@ -1,7 +1,7 @@
 // Spec 추천 팝업의 위치(Priority location) 선택 공용 컴포넌트
 //
 // 위치(도시) select + Map 토글 → 접이식 지도(jsvectormap world_merc).
-// 위치 목록은 GetConnConfigList 의 regionDetail.location 을 100km 안쪽끼리 묶어 도시 단위로 한 번씩만 보여 준다
+// 위치 목록은 GetConnConfigList 의 regionDetail.location 을 도시 이름 기준(이름이 달라도 50km 이내면 합침)으로 묶어 도시 단위로 한 번씩만 보여 준다
 // (같은 도시가 CSP 마다 반복되지 않게). select 는 대륙별 그룹, 지도 마커는 위치당 1개(크기 = CSP 수).
 // 마커 클릭 = 그 위치 선택, 빈 곳 클릭 = 그 좌표 선택.
 // 선택 결과는 숨은 위도·경도 input 에 넣고, 각 팝업은 그 값으로 RecommendSpec priority
