@@ -2934,8 +2934,8 @@ function setPolicyInfoData(selectedPolicyData) {
   // --- NodeGroup Info ---
   // Name: using VM name as nodegroup display name
   document.getElementById('nodegroup-name').textContent = policy.vmName || '-';
-  // Label: createdBy label (or stringify full label object)
-  document.getElementById('nodegroup-label').textContent = policy.label?.createdBy || JSON.stringify(policy.label) || '-';
+  // Label: transformPolicyResponse 에서 "key=value, ..." 문자열로 만든 값
+  document.getElementById('nodegroup-label').textContent = policy.label || '-';
   document.getElementById('nodegroup-size').textContent = policy.nodeGroupSize || '-';
   document.getElementById('nodegroup-description').textContent = policy.description || '-';
   // current VM count & min/max size – if you have those values in your context, substitute them here
@@ -3009,14 +3009,17 @@ function transformPolicyResponse(resp) {
       const {
         imageId: commonImage = '',
         specId: commonSpec = '',
+        connectionName = '',
         description: vmDescription = '',
-        label = {},
+        label: labelMap = {},
         name: vmName = '',
         nodeGroupSize = ''
       } = nodeGroupDynamicReq;
-      
+
+      // label 은 map(key → value). 그대로 두면 표 셀에 [object Object] 로 찍히므로 문자열로 바꾼다.
+      const label = formatPolicyLabel(labelMap);
+
       // API 응답에 없는 필드들은 기본값으로 설정
-      const connectionName = '';
       const rootDiskSize = '';
       const rootDiskType = '';
 
@@ -3069,6 +3072,15 @@ function transformPolicyResponse(resp) {
   });
 
   return list;
+}
+
+// label map 을 "key=value, key=value" 문자열로 바꾼다 (값이 없으면 빈 문자열)
+function formatPolicyLabel(label) {
+  if (!label) return '';
+  if (typeof label !== 'object') return String(label);
+  return Object.entries(label)
+    .map(([key, value]) => `${key}=${value}`)
+    .join(', ');
 }
 
 // 테이블에 데이터 세팅
