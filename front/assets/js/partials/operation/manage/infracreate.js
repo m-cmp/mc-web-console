@@ -1518,8 +1518,11 @@ export async function createMciDynamic() {
 			}
 
 			// Ready / 사용자가 확인한 Error·Warning → 배포 진행
-			webconsolejs["common/api/services/infra_api"].mciDynamic(mciName, mciDesc, Express_Server_Config_Arr, selectedNsId, policyOnPartialFailure, deployLabels);
-			scheduleDiskAttachForConfigs(selectedNsId, mciName, Express_Server_Config_Arr);
+			// mciDynamic 은 요청 본문 전송 완료(또는 성공 응답)를 확인한 뒤 목록으로 이동한다.
+			// Disk Attach 예약은 이동 직전에만 한다 — 생성 요청이 에러로 끝나 머무를 때는 예약하지 않는다.
+			await webconsolejs["common/api/services/infra_api"].mciDynamic(mciName, mciDesc, Express_Server_Config_Arr, selectedNsId, policyOnPartialFailure, deployLabels, {
+				beforeNavigate: () => scheduleDiskAttachForConfigs(selectedNsId, mciName, Express_Server_Config_Arr),
+			});
 		} else {
 			// API 호출 실패
 			console.error("Infra review API call failed:", validationResult);
@@ -1532,9 +1535,10 @@ export async function createMciDynamic() {
 }
 
 // Expert 모드 Create Infra — PostInfra(model.InfraReq) 직접 배포.
-// mciStatic()이 fire-and-forget으로 요청을 쏘고 자체적으로 navigate하므로 여기서는 await하지 않는다
-// (dynamic 경로의 createMciDynamic()이 mciDynamic()을 호출하는 방식과 동일).
-// Disk Attach 오케스트레이션(scheduleDiskAttachForConfigs)은 dataDiskIds 미지원 범위라 호출하지 않는다.
+// mciStatic()은 mciDynamic()과 같이 요청 본문 전송 완료(또는 성공 응답)를 확인한 뒤 목록으로 이동하고,
+// 이동 전에 에러 응답이 오면 머무르며 알린다. 진행 중 재호출(이중 클릭)은 무시한다.
+// Disk Attach 오케스트레이션(scheduleDiskAttachForConfigs)은 dataDiskIds 미지원 범위라 호출하지 않는다
+// (그래서 beforeNavigate 로 옮길 이동 전 처리가 없다).
 async function createMciStatic() {
 	if (!validateNodeGroupNamesBeforeDeploy()) return;
 
@@ -1555,7 +1559,7 @@ async function createMciStatic() {
 
 	const deployLabels = getInfraDeployLabels();
 
-	webconsolejs["common/api/services/infra_api"].mciStatic(
+	await webconsolejs["common/api/services/infra_api"].mciStatic(
 		mciName, mciDesc, Express_Server_Config_Arr, selectedNsId, policyOnPartialFailure, deployLabels
 	);
 }
@@ -2053,14 +2057,25 @@ export async function deployFromSelectedTemplate() {
 	if (deployBtn) deployBtn.disabled = true;
 
 	try {
-		// requestId toast로 상태 표시 — 생성 요청만 보내고 결과를 기다리지 않는다
-		webconsolejs["common/api/services/infratemplate_api"]
-			.deployFromTemplate(nsId, template.id, applyReq, undefined, { loaderType: "none" })
-			.catch(() => {});
-		templateDeploySucceeded = true;
-		bootstrap.Modal.getInstance(document.getElementById("infra-template-select-modal"))?.hide();
-		// Toast가 보이도록 잠시 후 이동 (진행/완료는 asyncRequestTracker)
-		setTimeout(() => { window.location.href = "/webconsole/operations/manage/workloads/infraworkloads"; }, 1500);
+		// 생성 결과는 기다리지 않는다(진행/완료는 requestId toast·asyncRequestTracker).
+		// 다만 요청 본문 전송 완료(또는 성공 응답)를 확인한 뒤 이동한다 — 고정 지연 뒤 이동하면
+		// 요청이 나가기 전에 페이지를 떠나 유실될 수 있다(WEB-BUG-159).
+		// 이동 전에 에러 응답이 오면 모달을 닫지 않고 머무르며 알린다(다시 Deploy 가능).
+		const result = await webconsolejs["common/api/services/infratemplate_api"]
+			.deployFromTemplateAndNavigate(nsId, template.id, applyReq, undefined, {
+				beforeNavigate: () => {
+					// 모달 hide 핸들러가 배포 알고리즘 선택을 되돌리지 않게 먼저 표시한다
+					templateDeploySucceeded = true;
+					bootstrap.Modal.getInstance(document.getElementById("infra-template-select-modal"))?.hide();
+				},
+			});
+		if (!result || !result.navigated) {
+			// 에러로 머무름(알림은 헬퍼가 띄움) 또는 busy — 진행 중이 아니면 다시 누를 수 있게 푼다
+			if (!result || result.reason !== 'busy') {
+				templateDeployInFlight = false;
+				if (deployBtn) deployBtn.disabled = false;
+			}
+		}
 	} catch (e) {
 		templateDeployInFlight = false;
 		if (deployBtn) deployBtn.disabled = false;

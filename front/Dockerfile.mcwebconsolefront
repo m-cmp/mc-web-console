@@ -9,8 +9,8 @@ ENV CGO_ENABLED=0
 RUN mkdir -p /src/mc-web-console-front
 WORKDIR /src/mc-web-console-front
 
-COPY ./front/package.json ./
-RUN npm install
+COPY ./front/package.json ./front/package-lock.json ./
+RUN npm ci
 
 ADD ./front .
 
