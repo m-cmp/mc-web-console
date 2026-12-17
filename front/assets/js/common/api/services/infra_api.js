@@ -378,10 +378,11 @@ const INFRA_LIST_URL = "/webconsole/operations/manage/workloads/infraworkloads";
 //           (3) 10초 동안 아무 신호가 없으면 이동(신호 미지원 브라우저 대비).
 // 이동 전에 에러 응답이 오면 이동하지 않고 알림을 띄운다. 이동 뒤 실패는 tracker toast 가 알린다.
 // 호출부의 데이터 변환 뒤 await 없이 바로 불러야 busy 판정과 잠금 사이에 틈이 없다.
+// mciDynamic·mciStatic 외에 템플릿 배포(infratemplate_api.deployFromTemplateAndNavigate)도 쓴다.
 //   logTag: 콘솔 로그 접두어(예: "mciDynamic"), operationId: 호출할 mc-infra-manager operationId(잠금 키 겸용)
 //   trackLabel: tracker toast 문구, beforeNavigate: 이동 직전에 한 번 부르는 콜백(에러로 머무를 때는 부르지 않는다)
 // 반환: Promise<{ navigated: boolean, reason: 'uploaded'|'response'|'timeout'|'error'|'busy', error? }>
-function postInfraCreateAndNavigate({ logTag, operationId, trackLabel, data, beforeNavigate }) {
+export function postInfraCreateAndNavigate({ logTag, operationId, trackLabel, data, beforeNavigate }) {
   if (infraCreateInFlight[operationId]) {
     console.warn("[" + logTag + "] create request already in progress - ignored");
     return Promise.resolve({ navigated: false, reason: 'busy' });

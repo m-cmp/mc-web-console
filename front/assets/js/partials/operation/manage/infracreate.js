@@ -2057,14 +2057,25 @@ export async function deployFromSelectedTemplate() {
 	if (deployBtn) deployBtn.disabled = true;
 
 	try {
-		// requestId toast로 상태 표시 — 생성 요청만 보내고 결과를 기다리지 않는다
-		webconsolejs["common/api/services/infratemplate_api"]
-			.deployFromTemplate(nsId, template.id, applyReq, undefined, { loaderType: "none" })
-			.catch(() => {});
-		templateDeploySucceeded = true;
-		bootstrap.Modal.getInstance(document.getElementById("infra-template-select-modal"))?.hide();
-		// Toast가 보이도록 잠시 후 이동 (진행/완료는 asyncRequestTracker)
-		setTimeout(() => { window.location.href = "/webconsole/operations/manage/workloads/infraworkloads"; }, 1500);
+		// 생성 결과는 기다리지 않는다(진행/완료는 requestId toast·asyncRequestTracker).
+		// 다만 요청 본문 전송 완료(또는 성공 응답)를 확인한 뒤 이동한다 — 고정 지연 뒤 이동하면
+		// 요청이 나가기 전에 페이지를 떠나 유실될 수 있다(WEB-BUG-159).
+		// 이동 전에 에러 응답이 오면 모달을 닫지 않고 머무르며 알린다(다시 Deploy 가능).
+		const result = await webconsolejs["common/api/services/infratemplate_api"]
+			.deployFromTemplateAndNavigate(nsId, template.id, applyReq, undefined, {
+				beforeNavigate: () => {
+					// 모달 hide 핸들러가 배포 알고리즘 선택을 되돌리지 않게 먼저 표시한다
+					templateDeploySucceeded = true;
+					bootstrap.Modal.getInstance(document.getElementById("infra-template-select-modal"))?.hide();
+				},
+			});
+		if (!result || !result.navigated) {
+			// 에러로 머무름(알림은 헬퍼가 띄움) 또는 busy — 진행 중이 아니면 다시 누를 수 있게 푼다
+			if (!result || result.reason !== 'busy') {
+				templateDeployInFlight = false;
+				if (deployBtn) deployBtn.disabled = false;
+			}
+		}
 	} catch (e) {
 		templateDeployInFlight = false;
 		if (deployBtn) deployBtn.disabled = false;
