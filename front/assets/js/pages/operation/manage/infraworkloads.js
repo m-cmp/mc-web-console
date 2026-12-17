@@ -1,4 +1,5 @@
 import { buildPostCommands, getPostScriptPhases } from "../../../common/utils/postScript.js";
+import { notify } from "../../../common/utils/resultModal.js";
 import { TabulatorFull as Tabulator } from "tabulator-tables";
 
 // navBar에 있는 object인데 직접 handling(onchange)
@@ -1185,6 +1186,32 @@ function vmListInNodeGroup(nodeGroupId) {
 
 // Server List / Status VM 리스트에서
 // VM 한 개 클릭시 vm의 세부 정보
+// Connection 탭 지도: Node 의 location 좌표(없으면 connection 리전 좌표)를 핀으로 표시한다.
+// 탭이 숨어 있으면 크기가 0 이라 탭이 보일 때 다시 그린다.
+function showNodeConnectionMap(paneSel, data, providerName, region, zone) {
+  const mapApi = webconsolejs["common/component/regionMapPicker"];
+  const pane = document.querySelector(paneSel);
+  if (!mapApi || !pane) return;
+  const hasCoords = (l) => l && Number.isFinite(Number(l.latitude)) && Number.isFinite(Number(l.longitude))
+    && !(Number(l.latitude) === 0 && Number(l.longitude) === 0);
+  const nodeLoc = data && data.location;
+  const connLoc = data && data.connectionConfig && data.connectionConfig.regionDetail && data.connectionConfig.regionDetail.location;
+  const loc = hasCoords(nodeLoc) ? nodeLoc : (hasCoords(connLoc) ? connLoc : null);
+  const label = [String(providerName || "").toUpperCase(), region, zone].filter(Boolean).join(" · ")
+    + (loc && loc.display ? " · " + loc.display : "");
+  const mapEl = pane.querySelector(".node-location-map");
+  mapApi.showLocationMap({
+    map: mapEl,
+    caption: pane.querySelector(".node-location-caption"),
+    points: loc ? [{ lat: loc.latitude, lon: loc.longitude, label }] : [],
+  });
+  document.querySelectorAll('a[href="' + paneSel + '"]').forEach((tab) => {
+    if (tab.dataset.locationMapBound) return;
+    tab.dataset.locationMapBound = "1";
+    tab.addEventListener("shown.bs.tab", () => mapApi.refreshLocationMap(mapEl));
+  });
+}
+
 export async function vmDetailInfo(vmId) {
   currentVmId = vmId
   currentServerNodeGroupId = ""
@@ -1364,6 +1391,7 @@ export async function vmDetailInfo(vmId) {
   $("#server_connection_view_driver_name").text(driverName)
   $("#server_connection_view_region").text(providerName + " : " + region)
   $("#server_connection_view_zone").text(zone)
+  showNodeConnectionMap("#tabs-vm-connection", data, providerName, region, zone)
 
   // region zone locate
   $("#server_info_region").text(providerName + ":" + region)
@@ -1417,7 +1445,7 @@ export async function vmDetailInfo(vmId) {
   $("#server_info_vmspec_name").text(vmSpecName)
   $("#server_detail_view_server_spec").text(vmSpecName) // detail tab
 
-  webconsolejs["partials/operation/manage/server_monitoring"].monitoringDataInit()
+  webconsolejs["partials/operation/manage/server_monitoring"]?.setNodeMonitoringTarget("server", window.currentNsId, window.currentMciId, vmId)
   await renderBlockDeviceSection('default')
 }
 
@@ -1584,6 +1612,7 @@ export async function nodeGroup_vmDetailInfo(vmId) {
   $("#nodegroup_server_connection_view_driver_name").text(driverName)
   $("#nodegroup_server_connection_view_region").text(providerName + " : " + region)
   $("#nodegroup_server_connection_view_zone").text(zone)
+  showNodeConnectionMap("#tabs-nodegroupvm-connection", data, providerName, region, zone)
 
   // region zone locate
   $("#nodegroup_server_info_region").text(providerName + ":" + region)
@@ -1637,7 +1666,7 @@ export async function nodeGroup_vmDetailInfo(vmId) {
   $("#nodegroup_server_info_vmspec_name").text(vmSpecName)
   $("#nodegroup_server_detail_view_server_spec").text(vmSpecName) // detail tab
 
-  webconsolejs["partials/operation/manage/server_monitoring"].monitoringDataInit()
+  webconsolejs["partials/operation/manage/server_monitoring"]?.setNodeMonitoringTarget("nodegroup", window.currentNsId, window.currentMciId, vmId)
   await renderBlockDeviceSection('group')
 }
 
@@ -2521,11 +2550,19 @@ function providerFormatterString(data) {
     btnOk.type = 'button';
     btnOk.className = 'btn btn-primary btn-sm ms-3';
     btnOk.textContent = 'Apply';
-    btnOk.addEventListener('click', () => {
+    btnOk.addEventListener('click', async () => {
+      if (btnOk.disabled) return;
       var numVMsToAdd = parseInt(inputBox.value, 10)
-      
-      // fire-and-forget: requestId tracker가 ScaleOut progress/결과 toast 표시
-      webconsolejs["common/api/services/infra_api"].postScaleOutNodeGroup(window.currentNsId, currentMciId, currentNodeGroupId, numVMsToAdd);
+
+      // 결과는 기다리지 않는다(requestId tracker가 ScaleOut progress/결과 toast 표시).
+      // 요청이 나간 것을 확인할 때까지 Apply 를 막아 연타로 노드가 중복 추가되지 않게 한다.
+      // 전송 확인 또는 실패(알림은 postScaleOutNodeGroup 이 띄움) 뒤 다시 누를 수 있다.
+      btnOk.disabled = true;
+      try {
+        await webconsolejs["common/api/services/infra_api"].postScaleOutNodeGroup(window.currentNsId, currentMciId, currentNodeGroupId, numVMsToAdd);
+      } finally {
+        btnOk.disabled = false;
+      }
     });
     li.appendChild(btnOk);
     
@@ -2898,8 +2935,8 @@ function setPolicyInfoData(selectedPolicyData) {
   // --- NodeGroup Info ---
   // Name: using VM name as nodegroup display name
   document.getElementById('nodegroup-name').textContent = policy.vmName || '-';
-  // Label: createdBy label (or stringify full label object)
-  document.getElementById('nodegroup-label').textContent = policy.label?.createdBy || JSON.stringify(policy.label) || '-';
+  // Label: transformPolicyResponse 에서 "key=value, ..." 문자열로 만든 값
+  document.getElementById('nodegroup-label').textContent = policy.label || '-';
   document.getElementById('nodegroup-size').textContent = policy.nodeGroupSize || '-';
   document.getElementById('nodegroup-description').textContent = policy.description || '-';
   // current VM count & min/max size – if you have those values in your context, substitute them here
@@ -2923,9 +2960,7 @@ function setPolicyInfoData(selectedPolicyData) {
   // --- Policy VM Item ---
   document.getElementById('vm-spec').textContent = policy.commonSpec || '-';
   document.getElementById('vm-os').textContent = policy.commonImage || '-';
-  document.getElementById('vm-disk').textContent = policy.rootDiskSize
-    ? `${policy.rootDiskSize}GB (${policy.rootDiskType})`
-    : '-';
+  document.getElementById('vm-disk').textContent = formatPolicyDisk(policy.rootDiskSize, policy.rootDiskType);
   // CSP: extract provider from commonSpec (e.g. "aws")
   document.getElementById('vm-csp').textContent = policy.commonSpec
     ? policy.commonSpec.split('+')[0]
@@ -2973,16 +3008,19 @@ function transformPolicyResponse(resp) {
       const {
         imageId: commonImage = '',
         specId: commonSpec = '',
+        connectionName = '',
         description: vmDescription = '',
-        label = {},
+        label: labelMap = {},
         name: vmName = '',
-        nodeGroupSize = ''
+        nodeGroupSize = '',
+        // rootDiskSize 0 은 CSP 기본 크기라 빈 값으로 둔다
+        rootDiskSize: rawRootDiskSize = 0,
+        rootDiskType = ''
       } = nodeGroupDynamicReq;
-      
-      // API 응답에 없는 필드들은 기본값으로 설정
-      const connectionName = '';
-      const rootDiskSize = '';
-      const rootDiskType = '';
+
+      // label 은 map(key → value). 그대로 두면 표 셀에 [object Object] 로 찍히므로 문자열로 바꾼다.
+      const label = formatPolicyLabel(labelMap);
+      const rootDiskSize = Number(rawRootDiskSize) > 0 ? Number(rawRootDiskSize) : '';
 
       const {
         metric = '',
@@ -3033,6 +3071,42 @@ function transformPolicyResponse(resp) {
   });
 
   return list;
+}
+
+// label map 을 "key=value, key=value" 문자열로 바꾼다 (값이 없으면 빈 문자열)
+function formatPolicyLabel(label) {
+  if (!label) return '';
+  if (typeof label !== 'object') return String(label);
+  return Object.entries(label)
+    .map(([key, value]) => `${key}=${value}`)
+    .join(', ');
+}
+
+// 상세 DISK 표시: "50GB (gp3)", "50GB", "gp3", 둘 다 없으면 "-"
+function formatPolicyDisk(size, type) {
+  const diskType = type && type !== 'default' ? type : '';
+  if (size) return diskType ? `${size}GB (${diskType})` : `${size}GB`;
+  return diskType || '-';
+}
+
+// Label 입력("key=value, key=value")을 map 으로 바꾼다. 비어 있으면 {}.
+// 형식이 틀리면 { error } 를 돌려준다.
+function parsePolicyLabelInput(text) {
+  const label = {};
+  const items = String(text || '').split(',').map((item) => item.trim()).filter((item) => item !== '');
+  for (const item of items) {
+    const eq = item.indexOf('=');
+    const key = eq > 0 ? item.slice(0, eq).trim() : '';
+    const value = eq > 0 ? item.slice(eq + 1).trim() : '';
+    if (!key || !value) {
+      return { error: `Invalid label "${item}". Use key=value, separated by commas (e.g. env=prod, role=worker).` };
+    }
+    if (Object.prototype.hasOwnProperty.call(label, key)) {
+      return { error: `Duplicate label key "${key}".` };
+    }
+    label[key] = value;
+  }
+  return { label };
 }
 
 // 테이블에 데이터 세팅
@@ -3356,6 +3430,7 @@ function collectPolicyData() {
     commonSpec: $("#policy_ep_commonSpecId").val() || "",
     connectionName: $("#policy_ep_connectionName").val() || "",
     description: $("#policy_ep_description").val() || "",
+    labelText: $("#policy_ep_label").val() || "",
     name: $("#policy_ep_name").val() || "",
     rootDiskSize: $("#policy_ep_root_disk_size").val() || "",
     rootDiskType: $("#policy_ep_root_disk_type").val() || "",
@@ -3419,6 +3494,13 @@ function validatePolicyData(data) {
     return false;
   }
 
+  const parsedLabel = parsePolicyLabelInput(data.labelText);
+  if (parsedLabel.error) {
+    notify("error", parsedLabel.error);
+    return false;
+  }
+  data.label = parsedLabel.label;
+
   return true;
 }
 
@@ -3436,10 +3518,8 @@ function buildPolicyRequestData(data) {
           specId: data.commonSpec,
           connectionName: data.connectionName,
           description: data.description,
-          label: {
-            "env": "test",
-            "role": "worker"
-          },
+          // Label 을 입력했을 때만 보낸다(비우면 생략 → cb-tumblebug 에서 빈 label)
+          ...(Object.keys(data.label || {}).length > 0 ? { label: data.label } : {}),
           name: data.name,
           // 비어 있으면 생략 → cb-tumblebug 기본값 0(CSP 기본 디스크 크기)
           ...(data.rootDiskSize !== "" ? { rootDiskSize: parseInt(data.rootDiskSize, 10) } : {}),

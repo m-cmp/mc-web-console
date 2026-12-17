@@ -10,6 +10,7 @@ var selectedPolicyId = "";
 var currentRolePolicies = []; // 선택한 CSP Role 에 연결된 정책 (getRolePolicies 응답)
 var availablePolicies = []; // Attach 모달의 정책 목록
 var editingPolicy = null; // 편집기에 연 정책 원본 (바뀐 필드만 보내기 위해 보관)
+var policyEditorRequestSeq = 0; // 편집기 요청 번호 — 늦게 온 이전 정책의 응답을 버리기 위해 쓴다
 var cspAccountsCache = null;
 
 // 공통 결과 표시 (common/utils/resultModal.js): 단문은 notify(toast), 항목별 결과는 showResultModal
@@ -827,13 +828,23 @@ function viewPolicy(bindingId) {
   showPolicyEditor(bindingId);
 }
 
+// 정책 에디터의 Save Changes 버튼 활성·비활성
+function setPolicyEditorSaveDisabled(disabled) {
+  const saveButton = document.querySelector('#policyEditorModal button[onclick="savePolicyDocument()"]');
+  if (saveButton) saveButton.disabled = disabled;
+}
+
 // 정책 에디터 모달 표시
+// 정책을 연달아 열면 마지막 요청만 편집기에 반영한다. 응답이 늦게 온 이전 정책은 화면 입력값과 editingPolicy 를 바꾸지 않는다
 async function showPolicyEditor(policyId) {
+  const requestSeq = ++policyEditorRequestSeq;
+  const isStale = () => requestSeq !== policyEditorRequestSeq;
+  // 문서를 기다리는 동안은 저장하지 못하게 한다 (편집기 화면과 editingPolicy 가 어긋난 상태 방지)
+  setPolicyEditorSaveDisabled(true);
   try {
     const api = window.webconsolejs["common/api/services/csproles_api"];
     const policy = await api.getCspPolicyById(policyId);
-    editingPolicy = policy;
-    setModalError('policyEditorError', '');
+    if (isStale()) return;
 
     // 문서: DB 문서(policy_doc) 우선, 없으면 AWS 문서 조회 (managed·IAM 밖 custom)
     // 문서를 못 읽으면 빈 {} 로 덮지 않고 편집기 안에 오류를 보여 준다 (문서 영역은 비우고 읽기 전용)
@@ -847,8 +858,11 @@ async function showPolicyEditor(policyId) {
         docLoadError = docError;
         doc = null;
       }
+      if (isStale()) return;
     }
-    editingPolicy._loadedDocText = docLoadError ? '' : JSON.stringify(doc || {}, null, 2);
+    policy._loadedDocText = docLoadError ? '' : JSON.stringify(doc || {}, null, 2);
+    editingPolicy = policy;
+    setModalError('policyEditorError', '');
 
     document.getElementById('policyEditorName').value = policy.name || '';
     document.getElementById('policyEditorId').value = policy.id || '';
@@ -897,7 +911,10 @@ async function showPolicyEditor(policyId) {
     }, { once: true });
 
     addPolicyDocumentListeners();
+    setPolicyEditorSaveDisabled(false);
   } catch (error) {
+    if (isStale()) return;
+    setPolicyEditorSaveDisabled(false);
     console.error("Error loading policy details:", error);
     showPolicyResult("Failed to load policy", [{ ok: false, label: `Policy ID ${policyId}`, detail: formatPolicyError(error) }]);
   }
@@ -990,6 +1007,11 @@ async function restoreCspRoleSelection() {
 async function savePolicyDocument() {
   if (!editingPolicy) return;
   const policy = editingPolicy;
+  // 편집기 화면이 editingPolicy 와 다른 정책을 보이고 있으면 저장하지 않는다
+  if (document.getElementById('policyEditorId').value !== String(policy.id ?? '')) {
+    setModalError('policyEditorError', "The editor does not match the selected policy. Close the editor and open the policy again.");
+    return;
+  }
   const name = document.getElementById('policyEditorName').value.trim();
   const description = document.getElementById('policyEditorDescription').value;
   const arn = document.getElementById('policyEditorArn').value.trim();
@@ -1093,9 +1115,11 @@ async function showPolicyDetailPanel(policyData) {
 
   // Context JSON — DB 문서가 없으면(managed·IAM 밖 custom) AWS 문서를 조회
   const contextTextarea = document.getElementById('policy-detail-context');
-  contextTextarea.value = JSON.stringify(policyData.policy_doc || {}, null, 2);
-  updatePolicyContextPreview();
   if (!policyData.policy_doc || Object.keys(policyData.policy_doc).length === 0) {
+    // 문서를 기다리는 동안 {} 를 정상 문서처럼 보이지 않게 비우고 불러오는 중으로 표시한다
+    contextTextarea.value = '';
+    document.getElementById('policy-context-preview').innerHTML =
+      '<div class="text-muted policy-doc-loading">Loading policy document...</div>';
     window.webconsolejs["common/api/services/csproles_api"].getPolicyDocument(policyData.id).then(doc => {
       if (String(selectedPolicyId) !== String(policyData.id)) return;
       contextTextarea.value = JSON.stringify(doc || {}, null, 2);
@@ -1106,6 +1130,9 @@ async function showPolicyDetailPanel(policyData) {
       document.getElementById('policy-context-preview').innerHTML =
         `<div class="text-danger policy-doc-error">Document not available: ${escapeHtml(formatPolicyError(err))}</div>`;
     });
+  } else {
+    contextTextarea.value = JSON.stringify(policyData.policy_doc, null, 2);
+    updatePolicyContextPreview();
   }
 
   // 패널 표시 (애니메이션 효과)

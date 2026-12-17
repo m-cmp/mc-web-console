@@ -1,6 +1,7 @@
 package config
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"os"
@@ -10,14 +11,16 @@ import (
 
 // Config 전체 애플리케이션 설정
 type Config struct {
-	Server             ServerConfig
-	Database           DatabaseConfig
-	MCIAM              MCIAMConfig
-	ApiSpec            *ApiSpec
-	RegistryCache      RegistryCacheInterface
-	SetupYaml          SetupYamlConfig
-	IframeTargetIsHost bool // IFRAME_TARGET_IS_HOST 환경변수
-	Menus              []Menu
+	Server        ServerConfig
+	Database      DatabaseConfig
+	MCIAM         MCIAMConfig
+	ApiSpec       *ApiSpec
+	RegistryCache RegistryCacheInterface
+	// RegistryTokenSource 레지스트리(ListMcmpApisServices) 조회용 서비스 계정 토큰. nil 이면 요청 사용자 토큰으로 조회(하위 호환).
+	RegistryTokenSource ServiceTokenSource
+	SetupYaml           SetupYamlConfig
+	IframeTargetIsHost  bool // IFRAME_TARGET_IS_HOST 환경변수
+	Menus               []Menu
 }
 
 // SetupYamlConfig FR-CLOUD-ADMIN-006-08용 raw yaml 도달성 확인 설정
@@ -35,10 +38,20 @@ type RegistryCacheInterface interface {
 	GetBaseURL(subsystem, operationId string) string
 	// GetActionSpec 캐시의 ServiceActions에서 ActionSpec 반환. nil 이면 api.yaml ActionSpec 사용.
 	GetActionSpec(subsystem, operationId string) *ActionSpec
-	// GetAllServices 캐시의 전체 서비스 목록 반환. 캐시 없음/만료이면 nil 반환.
+	// GetAllServices 캐시의 전체 서비스 목록 반환. 캐시 없음이면 nil 반환.
 	GetAllServices() map[string]Service
+	// Refresh 캐시가 비었거나 만료됐으면 fetch로 다시 조회한다(동시 요청은 한 번으로 묶고, 실패하면 재시도 간격을 둔다).
+	Refresh(ctx context.Context, fetch func(ctx context.Context) (interface{}, error)) error
 	Store(responseData interface{})
 	Invalidate()
+}
+
+// ServiceTokenSource IAM 서비스 계정 access token 공급자 (WEB-BUG-154).
+type ServiceTokenSource interface {
+	// Token 유효한 토큰을 반환한다. 없거나 만료가 가까우면 로그인해 새로 받는다.
+	Token(ctx context.Context) (string, error)
+	// Invalidate token 이 지금 캐시된 토큰이면 버린다(401 수신 시). 다음 Token 은 다시 로그인한다.
+	Invalidate(token string)
 }
 
 // ServerConfig 서버 설정
@@ -60,9 +73,13 @@ type DatabaseConfig struct {
 
 // MCIAMConfig MC-IAM 설정
 type MCIAMConfig struct {
-	Use           bool
-	TicketUse     bool
+	Use            bool
+	TicketUse      bool
 	UseRegistryURL bool
+	// ServiceID/ServicePassword 레지스트리 조회용 IAM 서비스 계정(platformAdmin).
+	// MC_WEB_CONSOLE_IAM_SERVICE_ID / MC_WEB_CONSOLE_IAM_SERVICE_PASSWORD. 둘 다 있어야 쓴다.
+	ServiceID       string
+	ServicePassword string
 }
 
 // Load 설정 로드
@@ -85,9 +102,11 @@ func Load() (*Config, error) {
 			SSLMode:  getEnv("MC_WEB_CONSOLE_POSTGRES_SSLMODE", "disable"),
 		},
 		MCIAM: MCIAMConfig{
-			Use:            getEnv("MC_WEB_CONSOLE_USE_IAM", "false") == "true",
-			TicketUse:      getEnv("MC_WEB_CONSOLE_USE_TICKET_VALID", "false") == "true",
-			UseRegistryURL: getEnv("MC_WEB_CONSOLE_USE_REGISTRY_URL", "true") == "true",
+			Use:             getEnv("MC_WEB_CONSOLE_USE_IAM", "false") == "true",
+			TicketUse:       getEnv("MC_WEB_CONSOLE_USE_TICKET_VALID", "false") == "true",
+			UseRegistryURL:  getEnv("MC_WEB_CONSOLE_USE_REGISTRY_URL", "true") == "true",
+			ServiceID:       getEnv("MC_WEB_CONSOLE_IAM_SERVICE_ID", ""),
+			ServicePassword: getEnv("MC_WEB_CONSOLE_IAM_SERVICE_PASSWORD", ""),
 		},
 		SetupYaml: SetupYamlConfig{
 			McWebconsoleMenuYaml: getEnv("MC_WEB_CONSOLE_MENUYAML", ""),

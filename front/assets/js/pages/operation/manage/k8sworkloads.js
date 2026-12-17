@@ -2431,7 +2431,23 @@ export function hideNodeGroupFormDynamic() {
 }
 
 // 폼 Dynamic 용 Deploy 함수
+// 전송 전에 검증·버전 조회 등 await 가 있어, 이중 클릭이면 두 번째 호출이 첫 요청 전송 확인 뒤에
+// 도착해 같은 클러스터를 다시 보낼 수 있다 — 함수 단위로 진행 중 재호출을 무시한다.
+let pmkDynamicDeployInFlight = false;
 export async function deployPmkDynamic() {
+    if (pmkDynamicDeployInFlight) {
+        console.warn("[deployPmkDynamic] deploy already in progress - ignored");
+        return;
+    }
+    pmkDynamicDeployInFlight = true;
+    try {
+        return await deployPmkDynamicOnce();
+    } finally {
+        pmkDynamicDeployInFlight = false;
+    }
+}
+
+async function deployPmkDynamicOnce() {
     // 기본 클러스터 정보 수집
     const clusterData = {
         name: $("#cluster_name_dynamic").val(),
@@ -2577,14 +2593,21 @@ export async function deployPmkDynamic() {
         // 목록 밖 버전일 때만 tumblebug 의 정적 목록 대조를 건너뛴다
         const versionQueryParams = buildVersionQueryParams(k8sVersion, availableK8sVersionsDynamic);
 
-        webconsolejs["common/api/services/k8s_api"].createK8sClusterDynamic(
-            selectedWorkspaceProject.nsId,
-            createData,
-            versionQueryParams
-        ).catch(function (error) {
+        // 요청 본문 전송을 확인한 뒤 돌아온다(그동안 이중 클릭은 busy 로 무시).
+        // 에러 응답은 createK8sClusterDynamic 이 서버 메시지로 알린다 — 그때는 폼을 비우지 않아 고쳐 다시 보낼 수 있다.
+        let sendResult;
+        try {
+            sendResult = await webconsolejs["common/api/services/k8s_api"].createK8sClusterDynamic(
+                selectedWorkspaceProject.nsId,
+                createData,
+                versionQueryParams
+            );
+        } catch (error) {
             console.error("Failed to send cluster creation request:", error);
             webconsolejs['common/util'].showToast('Failed to send cluster creation request', 'error');
-        });
+            return;
+        }
+        if (!sendResult || !sendResult.sent) return;
 
         // 폼 초기화
         $("#cluster_name_dynamic").val("");
@@ -2634,22 +2657,6 @@ export async function deployPmkDynamic() {
     }
 }
 
-// PMK용 Spec 추천 모달 관련 함수들
-export function showRecommendSpecSettingPmk(value) {
-    if (value === "seoul") {
-        $("#latitude-pmk").val("37.532600");
-        $("#longitude-pmk").val("127.024612");
-    } else if (value === "london") {
-        $("#latitude-pmk").val("51.509865");
-        $("#longitude-pmk").val("-0.118092");
-    } else if (value === "newyork") {
-        $("#latitude-pmk").val("40.730610");
-        $("#longitude-pmk").val("-73.935242");
-    } else {
-        $("#latitude-pmk").val("");
-        $("#longitude-pmk").val("");
-    }
-}
 
 // PMK용 recommened Vm 조회 - 새로운 파일 사용
 export async function getRecommendVmInfoPmk() {
@@ -2926,7 +2933,6 @@ webconsolejs['pages/operation/manage/k8sworkloads'].onProviderChangeDynamic = on
 webconsolejs['pages/operation/manage/k8sworkloads'].showNodeGroupFormDynamic = showNodeGroupFormDynamic;
 webconsolejs['pages/operation/manage/k8sworkloads'].hideNodeGroupFormDynamic = hideNodeGroupFormDynamic;
 webconsolejs['pages/operation/manage/k8sworkloads'].deployPmkDynamic = deployPmkDynamic;
-webconsolejs['pages/operation/manage/k8sworkloads'].showRecommendSpecSettingPmk = showRecommendSpecSettingPmk;
 webconsolejs['pages/operation/manage/k8sworkloads'].getRecommendVmInfoPmk = getRecommendVmInfoPmk;
 // webconsolejs['pages/operation/manage/k8sworkloads'].applyPmkSpecInfo = applyPmkSpecInfo; // 중복 제거 - k8s_serverrecommendation.js에서 처리
 webconsolejs['pages/operation/manage/k8sworkloads'].useDefaultImageDynamic = useDefaultImageDynamic;

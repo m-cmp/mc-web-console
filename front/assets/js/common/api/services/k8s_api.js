@@ -175,25 +175,19 @@ export async function CreateCluster(clusterName, selectedConnection, clusterVers
     data.queryParams = queryParams;
   }
 
-  var controller = "/api/" + "mc-infra-manager/" + "PostK8sCluster";
 
   // 클러스터 생성은 CSP에 따라 10~20분이 걸린다. 응답을 기다리지 않고 보내되,
   // requestId로 추적해 진행/완료를 toast와 navbar로 알린다 (createK8sClusterDynamic과 동일).
-  const tracked = webconsolejs['common/api/requestId'].beginTrackedRequest(
-    'PostK8sCluster',
-    'K8s create: ' + clusterName
-  );
-  webconsolejs["common/api/http"].commonAPIPost(
-    controller,
+  // 요청 본문 전송을 확인할 때까지만 기다리고(그동안 재호출은 busy), 에러 응답은 resultModal 로 알린다.
+  // 반환: { dispatched: boolean, reason }
+  const result = await webconsolejs["common/api/services/infra_api"].postRequestConfirmSent({
+    logTag: "CreateCluster",
+    operationId: "PostK8sCluster",
+    trackLabel: 'K8s create: ' + clusterName,
     data,
-    undefined,
-    tracked.httpOptions
-  ).catch(function (error) {
-    console.error('Failed to send cluster creation request:', error);
-    webconsolejs['common/util'].showToast('Failed to send cluster creation request', 'error');
+    errorLabel: "Cluster create request failed",
   });
-
-  return { dispatched: true };
+  return { dispatched: result.sent, reason: result.reason };
 }
 
 export async function getVpcList(connectionName, nsId) {
@@ -612,23 +606,32 @@ export async function createNode(k8sClusterId, nsId, Create_Node_Config_Arr, pro
 
 // 동시 수용 CSP: 응답을 기다리지 않고 3초 간격으로 전송(fire) — 3초 내 즉시 오류만 감시하고
 // 전체 결과는 백그라운드에서 수집해 완료 시 토스트로 보고한다 (tumblebug 응답은 건당 40~47초 소요)
+// 같은 클러스터로 동시 전송 루프가 겹치지 않게 막는다(이중 클릭·재호출) — 루프가 끝나면 푼다.
+var nodeGroupDispatchInFlight = {};
 async function dispatchNodeGroupsConcurrently(controller, k8sClusterId, nsId, configArr) {
+  var lockKey = nsId + "/" + k8sClusterId;
+  if (nodeGroupDispatchInFlight[lockKey]) {
+    console.warn("[dispatchNodeGroupsConcurrently] dispatch already in progress - ignored");
+    return { dispatched: 0, reason: 'busy' };
+  }
+  nodeGroupDispatchInFlight[lockKey] = true;
   var pending = [];
+  try {
 
   for (var i = 0; i < configArr.length; i++) {
     var obj = configArr[i];
     var data = buildNodeGroupRequest(k8sClusterId, nsId, obj);
-    var tracked = webconsolejs['common/api/requestId'].beginTrackedRequest(
-      'PostK8sNodeGroup',
-      'K8s NG create: ' + obj.name
-    );
-
-    var reqPromise = webconsolejs["common/api/http"].commonAPIPost(
-      controller,
-      data,
-      undefined,
-      tracked.httpOptions
-    );
+    // 전송 확인까지 기다린다(같은 NodeGroup 재요청은 busy). 에러 응답은 헬퍼가 resultModal 로 알린다.
+    var sent = await webconsolejs["common/api/services/infra_api"].postRequestConfirmSent({
+      logTag: "dispatchNodeGroupsConcurrently",
+      operationId: "PostK8sNodeGroup",
+      trackLabel: 'K8s NG create: ' + obj.name,
+      data: data,
+      busyKey: "PostK8sNodeGroup:" + nsId + "/" + k8sClusterId + "/" + obj.name,
+      errorLabel: "NodeGroup create request failed (" + obj.name + ")",
+    });
+    if (sent.reason === 'busy') continue;
+    var reqPromise = sent.request || Promise.reject(sent.error);
     pending.push({ name: obj.name, promise: reqPromise });
 
     // 다음 전송 전 3초 대기 — 이 창에서 즉시 오류(네트워크 거부·즉시 4xx)가 나면 실패로 기록하되
@@ -642,6 +645,10 @@ async function dispatchNodeGroupsConcurrently(controller, k8sClusterId, nsId, co
         console.error('Node creation dispatch failed early:', obj.name, raced.error);
       }
     }
+  }
+
+  } finally {
+    nodeGroupDispatchInFlight[lockKey] = false;
   }
 
   // 전체 결과는 백그라운드 수집 — UI는 붙잡지 않는다
@@ -1222,18 +1229,15 @@ export async function createK8sClusterDynamic(nsId, clusterData, queryParams) {
     data.queryParams = queryParams;
   }
 
-  var controller = "/api/" + "mc-infra-manager/" + "PostK8sClusterDynamic";
   const clusterName = (clusterData && clusterData.name) ? clusterData.name : 'cluster';
-  const tracked = webconsolejs['common/api/requestId'].beginTrackedRequest(
-    'PostK8sClusterDynamic',
-    'K8s create: ' + clusterName
-  );
-  const response = webconsolejs["common/api/http"].commonAPIPost(
-    controller,
+  // 응답은 기다리지 않는다(requestId toast 로 상태 표시). 요청 본문 전송 확인까지만 기다리고,
+  // 그동안 재호출은 busy 로 무시하며, 에러 응답은 resultModal 로 알린다.
+  // 반환: { sent: boolean, reason, error?, request? }
+  return await webconsolejs["common/api/services/infra_api"].postRequestConfirmSent({
+    logTag: "createK8sClusterDynamic",
+    operationId: "PostK8sClusterDynamic",
+    trackLabel: 'K8s create: ' + clusterName,
     data,
-    undefined,
-    tracked.httpOptions
-  );
-
-  return response;
+    errorLabel: "Cluster create request failed",
+  });
 }

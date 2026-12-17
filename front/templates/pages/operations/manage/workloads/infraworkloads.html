@@ -1228,6 +1228,16 @@
                         placeholder="type Description"
                       ></textarea>
                     </div>
+                    <div class="form-group mb-2">
+                      <label class="form-label">Label</label>
+                      <input
+                        type="text"
+                        class="form-control"
+                        name="policy_server_label"
+                        id="policy_ep_label"
+                        placeholder="key=value, key=value (optional)"
+                      />
+                    </div>
                   </div>
                 </div>
               </div>
@@ -1967,6 +1977,7 @@
 
 <!-- pageloader-->
 {{ partial("partials/layout/pageloader.html") | raw }}
+{{ javascriptTag("common/component/regionMapPicker.js") | raw }}<!-- Node Connection 탭 지도 -->
 {{ javascriptTag("pages/operation/manage/infraworkloads.js") | raw }}
 {{ javascriptTag("partials/operation/manage/installsw.js") | raw }}
 {{ javascriptTag("common/api/services/infra_api.js") | raw }}

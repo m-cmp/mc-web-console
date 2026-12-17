@@ -46,7 +46,6 @@ front/!.yarn/releases
 front/!.yarn/sdks
 front/!.yarn/versions
 front/yarn.lock
-front/package-lock.json
 front/tmp/
 front/node_modules/
 front/.sass-cache/

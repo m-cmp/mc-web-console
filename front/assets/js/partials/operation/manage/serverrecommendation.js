@@ -1,4 +1,5 @@
 import { TabulatorFull as Tabulator } from "tabulator-tables";
+import { notify } from "../../../common/utils/resultModal.js";
 
 var returnFunction;// popup인 경우에는 callback function으로 param을 전달해야 한다.
 var recommendTable;
@@ -12,6 +13,21 @@ export function initServerRecommendation(callbackfunction) {
 	// return function 정의
 	if (callbackfunction != undefined) {
 		returnFunction = callbackfunction;
+	}
+
+	// 위치(Priority location) 선택: 등록 리전 select + 접이식 지도 → #latitude/#longitude
+	const regionMapPicker = webconsolejs["common/component/regionMapPicker"];
+	if (regionMapPicker) {
+		regionMapPicker.createRegionMapPicker({
+			container: "#spec-region-picker",
+			panel: "#spec-region-picker-panel",
+			selectId: "assistRecommendSpecConnectionName",
+			latInput: "#latitude",
+			lonInput: "#longitude",
+			modal: "#spec-search",
+		});
+	} else {
+		console.error("regionMapPicker module not found");
 	}
 
 	// 팝업 열릴 때마다 provider 체크박스 초기화 (All 체크, 나머지 해제)
@@ -34,10 +50,17 @@ function dashIfEmpty(cell) {
 	return v;
 }
 
+// 결과 표 페이지 표시: "Page 2 of 200 · 1000 results", 0건이면 "0 results"
+function specPageCounter(pageSize, currentRow, currentPage, totalRows, totalPages) {
+	if (!totalRows) return "0 results";
+	return "Page " + currentPage + " of " + totalPages + " · " + totalRows + " results";
+}
+
 function initRecommendSpecTable() {
 	// fitColumns는 전체 칼럼을 컨테이너 폭에 압축해 가로 스크롤이 생기지 않음 → fitData로 전환
 	var tableObjParams = {
 		layout: "fitData",
+		paginationCounter: specPageCounter,
 	};
 
 	var columns = [
@@ -259,6 +282,30 @@ function updateSelectedRows(data) {
 
 }
 
+// Spec 조건 범위 검사: 문자열이 아니라 숫자로 비교한다(예 '16' < '8' 오판 방지). 빈 값은 검사하지 않는다.
+function isInvalidRange(minVal, maxVal) {
+	if (minVal === "" || maxVal === "" || minVal == null || maxVal == null) return false;
+	const min = Number(minVal);
+	const max = Number(maxVal);
+	return Number.isFinite(min) && Number.isFinite(max) && max < min;
+}
+
+function notifyInvalidRange(label) {
+	notify("warning", label + ": maximum value is less than minimum value.");
+}
+
+const NO_SPEC_MESSAGE = "No specs match the conditions.";
+const SPEC_SEARCH_FAILED_MESSAGE = "Failed to search specs.";
+
+// 결과 표가 비었을 때 보이는 문구를 바꾼다(0건 / 조회 실패 구분).
+// Tabulator 는 빈 표를 그릴 때마다 options.placeholder 로 문구를 새로 만들므로 옵션을 바꾸고, 지금 보이는 문구도 맞춘다.
+function setSpecTablePlaceholder(table, text) {
+	if (!table) return;
+	if (table.options) table.options.placeholder = text;
+	const el = table.element && table.element.querySelector(".tabulator-placeholder-contents");
+	if (el) el.textContent = text;
+}
+
 // recommened Vm 조회
 export async function getRecommendVmInfo() {
 
@@ -297,8 +344,9 @@ export async function getRecommendVmInfo() {
 
 		if (acceleratorCountMin != "" || acceleratorCountMax != "") {
 
-			if (acceleratorCountMax != "" && acceleratorCountMax < acceleratorCountMin) {
-				alert("Maximum value is less than minimum value.")
+			if (isInvalidRange(acceleratorCountMin, acceleratorCountMax)) {
+				notifyInvalidRange("GPU count")
+				return
 			}
 
 			if (acceleratorCountMin === "") {
@@ -328,8 +376,9 @@ export async function getRecommendVmInfo() {
 
 		if (acceleratorMemoryMin != "" || acceleratorMemoryMax != "") {
 
-			if (acceleratorMemoryMax != "" && acceleratorMemoryMax < acceleratorMemoryMin) {
-				alert("Maximum value is less than minimum value.")
+			if (isInvalidRange(acceleratorMemoryMin, acceleratorMemoryMax)) {
+				notifyInvalidRange("GPU memory")
+				return
 			}
 
 			if (acceleratorMemoryMin === "") {
@@ -386,8 +435,9 @@ export async function getRecommendVmInfo() {
 
 	if (cpuMinVal != "" || cpuMaxVal != "") {
 
-		if (cpuMaxVal != "" && cpuMaxVal < cpuMinVal) {
-			alert("Maximum value is less than minimum value.")
+		if (isInvalidRange(cpuMinVal, cpuMaxVal)) {
+			notifyInvalidRange("vCPU")
+			return
 		}
 
 		if (cpuMinVal === "") {
@@ -416,8 +466,9 @@ export async function getRecommendVmInfo() {
 
 	if (memoryMinVal != "" || memoryMaxVal != "") {
 
-		if (memoryMaxVal != "" && memoryMaxVal < memoryMinVal) {
-			alert("Maximum value is less than minimum value.")
+		if (isInvalidRange(memoryMinVal, memoryMaxVal)) {
+			notifyInvalidRange("Memory")
+			return
 		}
 
 		if (memoryMinVal === "") {
@@ -446,8 +497,9 @@ export async function getRecommendVmInfo() {
 
 	if (costMinVal != "" || costMaxVal != "") {
 
-		if (costMaxVal != "" && costMaxVal < costMinVal) {
-			alert("Maximum value is less than minimum value.")
+		if (isInvalidRange(costMinVal, costMaxVal)) {
+			notifyInvalidRange("Cost")
+			return
 		}
 
 		if (costMinVal === "") {
@@ -519,12 +571,24 @@ export async function getRecommendVmInfo() {
 	if (loadingEl) loadingEl.style.display = 'block';
 	try {
 		var respData = await webconsolejs["common/api/services/infra_api"].mciRecommendVm(data);
-		if (respData.status.code != 200) {
+		if (!respData || !respData.status || respData.status.code != 200) {
 			console.error("RecommendSpec failed", respData)
+			setSpecTablePlaceholder(recommendTable, SPEC_SEARCH_FAILED_MESSAGE)
+			await recommendTable.setData([])
+			notify("error", SPEC_SEARCH_FAILED_MESSAGE)
 			return
 		}
-		recommendVmSpecListObj = respData.responseData
-		recommendTable.setData(recommendVmSpecListObj)
+		recommendVmSpecListObj = Array.isArray(respData.responseData) ? respData.responseData : []
+		setSpecTablePlaceholder(recommendTable, NO_SPEC_MESSAGE)
+		await recommendTable.setData(recommendVmSpecListObj)
+		if (recommendVmSpecListObj.length === 0) {
+			notify("warning", NO_SPEC_MESSAGE)
+		}
+	} catch (error) {
+		console.error("RecommendSpec failed", error)
+		setSpecTablePlaceholder(recommendTable, SPEC_SEARCH_FAILED_MESSAGE)
+		await recommendTable.setData([])
+		notify("error", SPEC_SEARCH_FAILED_MESSAGE)
 	} finally {
 		if (loadingEl) loadingEl.style.display = 'none';
 	}
@@ -577,18 +641,6 @@ export async function applySpecInfo() {
 
 }
 
-export function showRecommendSpecSetting(value) {
-	if (value === "seoul") {
-		$("#latitude").val("37.532600")
-		$("#longitude").val("127.024612")
-	} else if (value === "london") {
-		$("#latitude").val("51.509865")
-		$("#longitude").val("-0.118092")
-	} else if (value === "newyork") {
-		$("#latitude").val("40.730610")
-		$("#longitude").val("-73.935242")
-	}
-}
 
 
 // TODO: 스펙 선택 시 사용가능한 이미지의 개수가 두개 이상일 때 선택하는 UI 추가 구현 필요
@@ -678,7 +730,6 @@ if (typeof webconsolejs['partials/operation/manage/serverrecommendation'] === 'u
 webconsolejs['partials/operation/manage/serverrecommendation'].initServerRecommendation = initServerRecommendation;
 webconsolejs['partials/operation/manage/serverrecommendation'].getRecommendVmInfo = getRecommendVmInfo;
 webconsolejs['partials/operation/manage/serverrecommendation'].applySpecInfo = applySpecInfo;
-webconsolejs['partials/operation/manage/serverrecommendation'].showRecommendSpecSetting = showRecommendSpecSetting;
 webconsolejs['partials/operation/manage/serverrecommendation'].filterByProvider = filterByProvider;
 webconsolejs['partials/operation/manage/serverrecommendation'].onProviderAllChange = onProviderAllChange;
 webconsolejs['partials/operation/manage/serverrecommendation'].onProviderCheckChange = onProviderCheckChange;

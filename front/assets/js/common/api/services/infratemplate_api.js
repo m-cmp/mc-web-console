@@ -83,6 +83,27 @@ export async function deployFromTemplate(ns, templateId, applyReq, option, optio
   return response;
 }
 
+// 템플릿 배포 후 Infra 목록으로 이동 — mciDynamic 과 같은 방식(infra_api.postInfraCreateAndNavigate):
+// 요청 본문 전송 완료 + 1초 유예(또는 먼저 온 성공 응답) 뒤 이동, 이동 전 에러면 머무르며 알림,
+// 10초 동안 신호가 없으면 이동, 진행 중 재호출은 busy 로 무시한다.
+// opts.beforeNavigate: 이동 직전에 한 번 부르는 콜백. 반환: { navigated, reason, error? }
+export async function deployFromTemplateAndNavigate(ns, templateId, applyReq, option, opts = {}) {
+  const params = {
+    pathParams: { nsId: ns, templateId },
+    request: applyReq
+  };
+  if (option) params.queryParams = { option };
+
+  const labelName = (applyReq && applyReq.name) ? applyReq.name : templateId;
+  return await webconsolejs['common/api/services/infra_api'].postInfraCreateAndNavigate({
+    logTag: 'deployFromTemplate',
+    operationId: 'PostInfraDynamicFromTemplate',
+    trackLabel: 'Infra from template: ' + labelName,
+    data: params,
+    beforeNavigate: opts.beforeNavigate,
+  });
+}
+
 // 기존 MCI에서 InfraDynamicReq 형상 추출 (configCopy)
 // 응답은 InfraDynamicReq 객체 그대로 반환됨 (swagger의 "[DEFAULT]" 래핑은 실응답에 없음)
 export async function getInfraReqFromInfra(ns, infraId) {

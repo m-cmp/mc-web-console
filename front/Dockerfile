@@ -5,8 +5,8 @@ FROM node:18-alpine AS node-builder
 WORKDIR /app
 
 # Copy package files and install dependencies
-COPY package.json package-lock.json* ./
-RUN npm install
+COPY package.json package-lock.json ./
+RUN npm ci
 
 # Copy source files and build with webpack
 COPY webpack.config.js .babelrc postcss.config.js ./

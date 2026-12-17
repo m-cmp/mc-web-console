@@ -2,6 +2,7 @@ package handler
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -9,9 +10,11 @@ import (
 	"net/http"
 	// "regexp"
 	"strings"
+	"time"
 
 	"mc_web_console_api/internal/config"
 	"mc_web_console_api/internal/model"
+	registry "mc_web_console_api/internal/service"
 
 	"github.com/labstack/echo/v4"
 )
@@ -46,14 +49,9 @@ func GetApiHosts(c echo.Context) error {
 	}
 
 	if cfg.MCIAM.Use && cfg.RegistryCache != nil {
+		// 캐시가 비었거나 만료면 ListMcmpApisServices 조회 (실패는 캐시가 기록·재시도 간격 관리)
+		_ = ensureRegistryCache(cfg, c)
 		cached := cfg.RegistryCache.GetAllServices()
-		if cached == nil {
-			// 캐시 미적재 → ListMcmpApisServices 직접 호출하여 채워넣기
-			if err := refreshRegistryCache(cfg, c); err != nil {
-				log.Printf("[GetApiHosts] cache refresh failed: %v", err)
-			}
-			cached = cfg.RegistryCache.GetAllServices()
-		}
 		// 레지스트리 값으로 override (BaseURL이 있는 경우만)
 		for k, v := range cached {
 			if v.BaseURL != "" {
@@ -85,48 +83,114 @@ func GetApiHosts(c echo.Context) error {
 	return c.JSON(commonResponse.Status.Code, commonResponse)
 }
 
-// refreshRegistryCache mc-iam-manager의 ListMcmpApisServices를 직접 호출하여 RegistryCache 갱신.
-// buildAuthHeader는 proxy.go에서 공유 (같은 handler 패키지).
-// 401 응답 시 RefreshToken 쿠키로 액세스 토큰을 자동 갱신 후 재시도한다.
-func refreshRegistryCache(cfg *config.Config, c echo.Context) error {
+// registryCallTimeout 레지스트리 조회·토큰 갱신 HTTP 호출 한 번의 제한 시간.
+// 조회 전체(401 → 토큰 갱신 → 재시도)는 RegistryCache의 fetch 제한 시간(10초) 안에서 끝난다.
+const registryCallTimeout = 5 * time.Second
+
+var registryHTTPClient = &http.Client{Timeout: registryCallTimeout}
+
+// usesRegistryCache 이 요청이 레지스트리 캐시(BaseURL/ActionSpec)를 쓰는지.
+// 레지스트리 관리 API(ListMcmpApisServices·UpdateFrameworkService)는 항상 api.yaml 고정 주소를 쓰므로 미리 조회할 필요가 없다.
+func usesRegistryCache(subsystem, operationId string) bool {
+	return !registry.IsRegistryManagementAPI(subsystem, operationId)
+}
+
+// ensureRegistryCache IAM 모드에서 레지스트리 캐시가 비었거나 만료됐으면 ListMcmpApisServices로 갱신한다.
+// 서비스 계정(cfg.RegistryTokenSource)이 있으면 그 토큰으로, 없으면 요청 사용자 토큰으로 조회한다(하위 호환).
+// 요청당 한 번만 부른다. 조회 횟수 제어(동시 요청 묶음·실패 재시도 간격·제한 시간)는 RegistryCache.Refresh가 맡는다.
+func ensureRegistryCache(cfg *config.Config, c echo.Context) error {
+	if cfg == nil || !cfg.MCIAM.Use || cfg.RegistryCache == nil {
+		return nil
+	}
 	service, actionSpec, err := cfg.ApiSpec.GetAction("mc-iam-manager", "ListMcmpApisServices")
 	if err != nil {
 		return fmt.Errorf("ListMcmpApisServices not found in api.yaml: %w", err)
 	}
 
 	targetURL := service.BaseURL + actionSpec.ResourcePath
-	authHeader := buildAuthHeader(c, service)
+	method := strings.ToUpper(actionSpec.Method)
 
-	body, err := doListMcmpApisServices(cfg, c, targetURL, actionSpec.Method, authHeader)
-	if err != nil {
-		return err
+	// WEB-BUG-154: 서비스 계정이 설정돼 있으면 사용자 토큰·RefreshToken 쿠키를 쓰지 않는다
+	if ts := cfg.RegistryTokenSource; ts != nil {
+		return cfg.RegistryCache.Refresh(c.Request().Context(), func(ctx context.Context) (interface{}, error) {
+			body, err := doListMcmpApisServicesWithServiceAccount(ctx, targetURL, method, ts)
+			if err != nil {
+				return nil, err
+			}
+			return parseRegistryResponse(body)
+		})
 	}
 
+	// 조회는 요청이 끝난 뒤(백그라운드 갱신) 실행될 수 있으므로 요청 값은 지금 복사해 둔다
+	authHeader := buildAuthHeader(c, service)
+	refreshToken := ""
+	if cookie, cerr := c.Cookie("RefreshToken"); cerr == nil {
+		refreshToken = cookie.Value
+	}
+	var refreshURL string
+	if rs, ra, rerr := cfg.ApiSpec.GetAction("mc-iam-manager", "loginrefresh"); rerr == nil {
+		refreshURL = rs.BaseURL + ra.ResourcePath
+	}
+
+	return cfg.RegistryCache.Refresh(c.Request().Context(), func(ctx context.Context) (interface{}, error) {
+		body, err := doListMcmpApisServices(ctx, targetURL, method, authHeader, refreshURL, refreshToken)
+		if err != nil {
+			return nil, err
+		}
+		return parseRegistryResponse(body)
+	})
+}
+
+func parseRegistryResponse(body []byte) (interface{}, error) {
 	var responseData interface{}
 	if err := json.Unmarshal(body, &responseData); err != nil {
-		return fmt.Errorf("ListMcmpApisServices response parse failed: %w", err)
+		return nil, fmt.Errorf("ListMcmpApisServices response parse failed: %w", err)
 	}
+	return responseData, nil
+}
 
-	cfg.RegistryCache.Store(responseData)
-	return nil
+// doListMcmpApisServicesWithServiceAccount 서비스 계정 토큰으로 ListMcmpApisServices 호출 (WEB-BUG-154).
+// 401 이면 그 토큰을 버리고 한 번 다시 로그인해 재시도한다. 로그인 실패도 오류로 돌려 RegistryCache 재시도 간격을 따른다.
+func doListMcmpApisServicesWithServiceAccount(ctx context.Context, targetURL, method string, ts config.ServiceTokenSource) ([]byte, error) {
+	for attempt := 0; ; attempt++ {
+		token, err := ts.Token(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("ListMcmpApisServices: %w", err)
+		}
+		resp, err := callHTTP(ctx, method, targetURL, "Bearer "+token)
+		if err != nil {
+			return nil, fmt.Errorf("ListMcmpApisServices call failed: %w", err)
+		}
+		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
+			resp.Body.Close()
+			ts.Invalidate(token)
+			log.Printf("[RegistryCache] service account token rejected (401), logging in again")
+			continue
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("ListMcmpApisServices (service account) returned %d", resp.StatusCode)
+		}
+		return io.ReadAll(resp.Body)
+	}
 }
 
 // doListMcmpApisServices ListMcmpApisServices HTTP 호출.
 // 401 수신 시 RefreshToken 쿠키로 액세스 토큰 갱신 후 1회 재시도한다.
-func doListMcmpApisServices(cfg *config.Config, c echo.Context, targetURL, method, authHeader string) ([]byte, error) {
-	resp, err := callHTTP(strings.ToUpper(method), targetURL, authHeader)
+func doListMcmpApisServices(ctx context.Context, targetURL, method, authHeader, refreshURL, refreshToken string) ([]byte, error) {
+	resp, err := callHTTP(ctx, method, targetURL, authHeader)
 	if err != nil {
 		return nil, fmt.Errorf("ListMcmpApisServices call failed: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusUnauthorized {
-		newToken, refreshErr := refreshUserAccessToken(cfg, c)
+		newToken, refreshErr := refreshUserAccessToken(ctx, refreshURL, refreshToken)
 		if refreshErr != nil {
 			return nil, fmt.Errorf("ListMcmpApisServices 401, token refresh failed: %w", refreshErr)
 		}
 		log.Printf("[RegistryCache] token refreshed, retrying ListMcmpApisServices")
-		resp2, err2 := callHTTP(strings.ToUpper(method), targetURL, "Bearer "+newToken)
+		resp2, err2 := callHTTP(ctx, method, targetURL, "Bearer "+newToken)
 		if err2 != nil {
 			return nil, fmt.Errorf("ListMcmpApisServices retry failed: %w", err2)
 		}
@@ -143,9 +207,9 @@ func doListMcmpApisServices(cfg *config.Config, c echo.Context, targetURL, metho
 	return io.ReadAll(resp.Body)
 }
 
-// callHTTP method/url/authHeader로 단순 HTTP 요청을 실행한다.
-func callHTTP(method, url, authHeader string) (*http.Response, error) {
-	req, err := http.NewRequest(method, url, nil)
+// callHTTP method/url/authHeader로 단순 HTTP 요청을 실행한다. ctx 취소와 registryCallTimeout을 따른다.
+func callHTTP(ctx context.Context, method, url, authHeader string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, url, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -153,31 +217,27 @@ func callHTTP(method, url, authHeader string) (*http.Response, error) {
 	if authHeader != "" {
 		req.Header.Set("Authorization", authHeader)
 	}
-	return (&http.Client{}).Do(req)
+	return registryHTTPClient.Do(req)
 }
 
-// refreshUserAccessToken RefreshToken 쿠키를 이용해 mc-iam-manager에서 새 access_token 발급.
-func refreshUserAccessToken(cfg *config.Config, c echo.Context) (string, error) {
-	refreshCookie, err := c.Cookie("RefreshToken")
-	if err != nil || refreshCookie.Value == "" {
+// refreshUserAccessToken RefreshToken 쿠키 값으로 mc-iam-manager(loginrefresh)에서 새 access_token 발급.
+// 새 토큰은 레지스트리 재시도에만 쓰고 브라우저에 돌려주지 않는다(WEB-BUG-152 ⑤, 동작 유지).
+func refreshUserAccessToken(ctx context.Context, refreshURL, refreshToken string) (string, error) {
+	if refreshToken == "" {
 		return "", fmt.Errorf("RefreshToken cookie not found")
 	}
-
-	service, actionSpec, err := cfg.ApiSpec.GetAction("mc-iam-manager", "loginrefresh")
-	if err != nil {
-		return "", fmt.Errorf("loginrefresh not found in api.yaml: %w", err)
+	if refreshURL == "" {
+		return "", fmt.Errorf("loginrefresh not found in api.yaml")
 	}
 
-	targetURL := service.BaseURL + actionSpec.ResourcePath
-
-	body, _ := json.Marshal(map[string]string{"refresh_token": refreshCookie.Value})
-	req, err := http.NewRequest(http.MethodPost, targetURL, bytes.NewBuffer(body))
+	body, _ := json.Marshal(map[string]string{"refresh_token": refreshToken})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, refreshURL, bytes.NewBuffer(body))
 	if err != nil {
 		return "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := (&http.Client{}).Do(req)
+	resp, err := registryHTTPClient.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("loginrefresh call failed: %w", err)
 	}
