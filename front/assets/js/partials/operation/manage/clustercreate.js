@@ -954,7 +954,8 @@ export async function createCluster() {
 	const versionQueryParams = buildVersionQueryParams(clusterVersion, availableK8sVersions);
 
 	// 생성 요청만 보내고 결과는 기다리지 않는다 — 진행/완료는 asyncRequestTracker가 알린다.
-	// 다만 요청을 만드는 단계에서 실패하면 요청이 나가지 않으므로, 그때는 전송 토스트 대신 실패를 알린다.
+	// CreateCluster 는 요청 본문 전송을 확인한 뒤 돌아온다(그동안 이중 클릭은 busy 로 무시).
+	// 요청을 만드는 단계에서 실패하면 요청이 나가지 않으므로, 그때는 전송 토스트 대신 실패를 알린다.
 	var dispatch;
 	try {
 		dispatch = await webconsolejs["common/api/services/k8s_api"].CreateCluster(clusterName, selectedConnection, clusterVersion, selectedVpc, selectedSubnetIds, selectedSecurityGroup, Create_Cluster_Config_Arr, selectedNsId, versionQueryParams)
@@ -962,7 +963,10 @@ export async function createCluster() {
 		console.error('Failed to build cluster creation request:', error);
 	}
 	if (!dispatch || !dispatch.dispatched) {
-		webconsolejs['common/util'].showToast('Failed to send cluster creation request', 'error');
+		// busy(진행 중 재클릭)는 조용히 무시, error 는 서버 메시지를 이미 알렸다 — 폼은 그대로 두어 고쳐 다시 보낼 수 있다
+		if (!dispatch || (dispatch.reason !== 'busy' && dispatch.reason !== 'error')) {
+			webconsolejs['common/util'].showToast('Failed to send cluster creation request', 'error');
+		}
 		return;
 	}
 

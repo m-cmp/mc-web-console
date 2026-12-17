@@ -460,6 +460,84 @@ export function postInfraCreateAndNavigate({ logTag, operationId, trackLabel, da
   });
 }
 
+// 화면을 옮기지 않는 생성 요청(K8s 클러스터·NodeGroup 생성, NodeGroup ScaleOut)용.
+// postInfraCreateAndNavigate 에서 이동만 뺀 것이다 — 결과(응답)는 기다리지 않되:
+//   (1) 요청 본문 전송 완료 + 1초 유예(또는 먼저 온 성공 응답, 10초 무신호)까지 기다려 "보냈다"를 확인하고
+//   (2) 그동안 같은 busyKey 재호출은 busy 로 무시해 이중 클릭 중복 생성을 막고
+//   (3) 에러 응답이 오면(보낸 뒤 늦게 와도) resultModal 로 서버 메시지를 알린다(공통 toast 는 끈다).
+//   busyKey: 잠금 키(기본 operationId), errorLabel: 알림 문구 앞부분
+// 반환: Promise<{ sent: boolean, reason: 'uploaded'|'response'|'timeout'|'error'|'busy', error?, request? }>
+//   request 는 commonAPIPost 원래 promise 다(끝까지 결과를 모으는 호출부용, rejection 은 이미 처리돼 있다).
+const infraRequestInFlight = {};
+function notifyRequestError(errorLabel, error) {
+  const status = error && error.response ? error.response.status : null;
+  if (!status) return; // 응답이 없는 네트워크 에러는 commonAPIPost 가 이미 공통 toast 를 띄운다
+  const body = error.response.data || {};
+  const msg = (body.responseData && body.responseData.message) || body.message || error.message;
+  const text = (errorLabel || "Request failed") + " (" + status + "): " + msg;
+  const resultModal = webconsolejs["common/utils/resultModal"];
+  if (resultModal && typeof resultModal.notify === 'function') {
+    resultModal.notify('error', text);
+  } else {
+    webconsolejs["common/util"].showToast(text, 'error');
+  }
+}
+export function postRequestConfirmSent({ logTag, operationId, trackLabel, data, busyKey, errorLabel }) {
+  const key = busyKey || operationId;
+  if (infraRequestInFlight[key]) {
+    console.warn("[" + logTag + "] request already in progress - ignored");
+    return Promise.resolve({ sent: false, reason: 'busy' });
+  }
+  infraRequestInFlight[key] = true;
+
+  var controller = "/api/" + "mc-infra-manager/" + operationId;
+  const tracked = webconsolejs['common/api/requestId'].beginTrackedRequest(operationId, trackLabel);
+
+  return new Promise((resolve) => {
+    let settled = false;
+    let timer = null;
+    let graceTimer = null;
+    let request = null;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer); clearTimeout(graceTimer);
+      infraRequestInFlight[key] = false;
+      if (result.sent) console.log("[" + logTag + "] request sent - " + result.reason);
+      resolve({ ...result, request });
+    };
+
+    timer = setTimeout(() => finish({ sent: true, reason: 'timeout' }), INFRA_CREATE_NAV_FALLBACK_MS);
+
+    request = webconsolejs["common/api/http"].commonAPIPost(
+      controller,
+      data,
+      undefined,
+      {
+        ...tracked.httpOptions,
+        silentErrors: true,
+        onUploadProgress: (e) => {
+          if (e && e.total > 0 && e.loaded >= e.total && !graceTimer && !settled) {
+            graceTimer = setTimeout(() => finish({ sent: true, reason: 'uploaded' }), INFRA_CREATE_NAV_GRACE_MS);
+          }
+        },
+      }
+    );
+    request.then(
+      (response) => {
+        if (response) finish({ sent: true, reason: 'response' });
+        else finish({ sent: false, reason: 'error' }); // 세션 만료 → commonAPIPost 가 로그인 화면으로 보냄
+      },
+      (error) => {
+        notifyRequestError(errorLabel, error);
+        finish({ sent: false, reason: 'error', error });
+      }
+    );
+    // 호출부가 request 를 기다리지 않아도 unhandled rejection 이 남지 않게 한다
+    request.catch(() => {});
+  });
+}
+
 // opts.beforeNavigate: 목록으로 이동하기 직전에 한 번 부르는 콜백(예: Disk Attach 예약). 에러로 머무를 때는 부르지 않는다.
 // 반환: postInfraCreateAndNavigate 와 같다.
 export async function mciDynamic(mciName, mciDesc, Express_Server_Config_Arr, nsId, policyOnPartialFailure, labels, opts = {}) {
@@ -1099,15 +1177,19 @@ export async function postScaleOutNodeGroup(nsId, mciId, nodegroupId, numVMsToAd
     }
   };
 
-  var controller = "/api/" + "mc-infra-manager/" + "PostInfraNodeGroupScaleOut";
-  const tracked = webconsolejs['common/api/requestId'].beginTrackedRequest(
-    'PostInfraNodeGroupScaleOut',
-    'ScaleOut: ' + nodegroupId + ' +' + numVMsToAdd
-  );
-  webconsolejs["common/api/http"].commonAPIPost(controller, data, false, tracked.httpOptions)
-    .catch(err => console.error("ScaleOut background error:", err));
-  return { status: "requested" };
-
+  // 응답은 기다리지 않는다(진행/결과는 requestId tracker toast). 전송 확인까지만 기다리고,
+  // 그동안 같은 NodeGroup 재요청(Apply 연타)은 busy 로 무시한다 — 누른 횟수만큼 노드가 추가되지 않게.
+  // 에러 응답은 resultModal 로 알린다. 반환: { status: 'requested'|'busy'|'error', reason }
+  const result = await postRequestConfirmSent({
+    logTag: "postScaleOutNodeGroup",
+    operationId: "PostInfraNodeGroupScaleOut",
+    trackLabel: 'ScaleOut: ' + nodegroupId + ' +' + numVMsToAdd,
+    data,
+    busyKey: "PostInfraNodeGroupScaleOut:" + nsId + "/" + mciId + "/" + nodegroupId,
+    errorLabel: "ScaleOut request failed",
+  });
+  if (result.sent) return { status: "requested", reason: result.reason };
+  return { status: result.reason === 'busy' ? 'busy' : 'error', reason: result.reason };
 }
 
 // Policy API 관련 
