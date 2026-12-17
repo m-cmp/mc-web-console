@@ -2549,11 +2549,19 @@ function providerFormatterString(data) {
     btnOk.type = 'button';
     btnOk.className = 'btn btn-primary btn-sm ms-3';
     btnOk.textContent = 'Apply';
-    btnOk.addEventListener('click', () => {
+    btnOk.addEventListener('click', async () => {
+      if (btnOk.disabled) return;
       var numVMsToAdd = parseInt(inputBox.value, 10)
-      
-      // fire-and-forget: requestId tracker가 ScaleOut progress/결과 toast 표시
-      webconsolejs["common/api/services/infra_api"].postScaleOutNodeGroup(window.currentNsId, currentMciId, currentNodeGroupId, numVMsToAdd);
+
+      // 결과는 기다리지 않는다(requestId tracker가 ScaleOut progress/결과 toast 표시).
+      // 요청이 나간 것을 확인할 때까지 Apply 를 막아 연타로 노드가 중복 추가되지 않게 한다.
+      // 전송 확인 또는 실패(알림은 postScaleOutNodeGroup 이 띄움) 뒤 다시 누를 수 있다.
+      btnOk.disabled = true;
+      try {
+        await webconsolejs["common/api/services/infra_api"].postScaleOutNodeGroup(window.currentNsId, currentMciId, currentNodeGroupId, numVMsToAdd);
+      } finally {
+        btnOk.disabled = false;
+      }
     });
     li.appendChild(btnOk);
     
