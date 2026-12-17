@@ -1518,8 +1518,11 @@ export async function createMciDynamic() {
 			}
 
 			// Ready / 사용자가 확인한 Error·Warning → 배포 진행
-			webconsolejs["common/api/services/infra_api"].mciDynamic(mciName, mciDesc, Express_Server_Config_Arr, selectedNsId, policyOnPartialFailure, deployLabels);
-			scheduleDiskAttachForConfigs(selectedNsId, mciName, Express_Server_Config_Arr);
+			// mciDynamic 은 요청 본문 전송 완료(또는 성공 응답)를 확인한 뒤 목록으로 이동한다.
+			// Disk Attach 예약은 이동 직전에만 한다 — 생성 요청이 에러로 끝나 머무를 때는 예약하지 않는다.
+			await webconsolejs["common/api/services/infra_api"].mciDynamic(mciName, mciDesc, Express_Server_Config_Arr, selectedNsId, policyOnPartialFailure, deployLabels, {
+				beforeNavigate: () => scheduleDiskAttachForConfigs(selectedNsId, mciName, Express_Server_Config_Arr),
+			});
 		} else {
 			// API 호출 실패
 			console.error("Infra review API call failed:", validationResult);

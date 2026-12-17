@@ -92,6 +92,11 @@ export async function commonAPIPost(url, data, attempt, options = {}) {
   if (options.headers && typeof options.headers === 'object') {
     axiosConfig.headers = options.headers;
   }
+  // options.onUploadProgress: 요청 본문 업로드 진행 콜백(axios onUploadProgress).
+  // 응답을 기다리지 않고 화면을 옮기는 호출부가 "본문 전송 완료"를 확인하는 데 쓴다. 넘기지 않으면 기존과 같다.
+  if (typeof options.onUploadProgress === 'function') {
+    axiosConfig.onUploadProgress = options.onUploadProgress;
+  }
 
   try {
     if (data === undefined || data === null) {

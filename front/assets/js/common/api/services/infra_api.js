@@ -362,7 +362,20 @@ export async function mciDynamicReview(mciName, mciDesc, Express_Server_Config_A
   return response;
 }
 
-export async function mciDynamic(mciName, mciDesc, Express_Server_Config_Arr, nsId, policyOnPartialFailure, labels) {
+// mciDynamic 중복 호출 방지 — 이동 전 이중 클릭으로 같은 생성 요청이 두 번 나가지 않게 한다.
+let mciDynamicInFlight = false;
+// 업로드 완료·응답 어느 신호도 오지 않을 때 기다리는 한도(ms). 넘으면 요청이 이미 나갔다고 보고 목록으로 이동한다.
+const MCI_DYNAMIC_NAV_FALLBACK_MS = 10000;
+// 업로드 완료 뒤 이동까지 두는 짧은 유예(ms). 서버가 곧바로 돌려주는 에러(검증 실패 등)를 이 안에 받으면 이동하지 않고 알린다.
+const MCI_DYNAMIC_NAV_GRACE_MS = 1000;
+
+// opts.beforeNavigate: 목록으로 이동하기 직전에 한 번 부르는 콜백(예: Disk Attach 예약). 에러로 머무를 때는 부르지 않는다.
+// 반환: Promise<{ navigated: boolean, reason: 'uploaded'|'response'|'timeout'|'error'|'busy', error? }>
+export async function mciDynamic(mciName, mciDesc, Express_Server_Config_Arr, nsId, policyOnPartialFailure, labels, opts = {}) {
+  if (mciDynamicInFlight) {
+    console.warn("[mciDynamic] create request already in progress - ignored");
+    return { navigated: false, reason: 'busy' };
+  }
 
   // 새로운 인터페이스에 맞게 데이터 변환
   const nodeGroups = Express_Server_Config_Arr.map(config => ({
@@ -401,22 +414,84 @@ export async function mciDynamic(mciName, mciDesc, Express_Server_Config_Arr, ns
   }
 
   var controller = "/api/" + "mc-infra-manager/" + "PostInfraDynamic";
+  // 여기부터 이동(또는 에러)까지 다른 await 없이 이어지므로 이 시점에 잠가도 이중 호출을 막는다
+  mciDynamicInFlight = true;
   const tracked = webconsolejs['common/api/requestId'].beginTrackedRequest(
     'PostInfraDynamic',
     'Infra create: ' + mciName
   );
-  webconsolejs["common/api/http"].commonAPIPost(
-    controller,
-    data,
-    undefined,
-    tracked.httpOptions
-  );
 
-  var urlParamMap = new Map();
+  // 생성 결과(응답)는 기다리지 않는다 — 상태는 tracker toast/목록으로 본다(비동기 설계).
+  // 다만 요청 본문이 브라우저를 떠난 것은 확인한 뒤 이동한다. axios 1.x 는 xhr.send() 전에
+  // await(cookieStore 등)를 거치므로, 호출 직후 바로 이동하면 요청이 아예 나가지 않을 수 있다.
+  // 이동 신호: (1) 업로드 완료(onUploadProgress loaded>=total) + 1초 유예 (2) 그보다 먼저 온 성공 응답
+  //           (3) 10초 동안 아무 신호가 없으면 이동(신호 미지원 브라우저 대비).
+  // 이동 전에 에러 응답이 오면 이동하지 않고 알림을 띄운다. 이동 뒤 실패는 tracker toast 가 알린다.
+  return await new Promise((resolve) => {
+    let settled = false;
+    let timer = null;
+    let graceTimer = null;
+    const stopTimers = () => { clearTimeout(timer); clearTimeout(graceTimer); };
+    const navigate = (reason) => {
+      if (settled) return;
+      settled = true;
+      stopTimers();
+      console.log("[mciDynamic] navigate to list - " + reason);
+      try {
+        if (typeof opts.beforeNavigate === 'function') opts.beforeNavigate();
+      } catch (e) {
+        console.error("[mciDynamic] beforeNavigate failed:", e);
+      }
+      window.location = "/webconsole/operations/manage/workloads/infraworkloads";
+      resolve({ navigated: true, reason });
+    };
+    const fail = (error) => {
+      if (settled) return; // 이미 이동을 시작했으면 이동에 따른 abort 등은 무시
+      settled = true;
+      stopTimers();
+      mciDynamicInFlight = false; // 머무르므로 다시 Deploy 할 수 있게 푼다
+      const status = error && error.response ? error.response.status : null;
+      if (status) {
+        // 응답이 있는 에러는 공통 toast 를 끄고(silentErrors) 여기서 서버 메시지를 보여 준다.
+        // 응답이 없는 네트워크 에러는 commonAPIPost 가 이미 공통 toast 를 띄운다.
+        const body = error.response.data || {};
+        const msg = (body.responseData && body.responseData.message) || body.message || error.message;
+        const text = "Infra create request failed (" + status + "): " + msg;
+        const resultModal = webconsolejs["common/utils/resultModal"];
+        if (resultModal && typeof resultModal.notify === 'function') {
+          resultModal.notify('error', text);
+        } else {
+          webconsolejs["common/util"].showToast(text, 'error');
+        }
+      }
+      resolve({ navigated: false, reason: 'error', error });
+    };
 
-  // 생성요청했으므로 결과를 기다리지 않고 mciList로 보냄 (상태는 tracker toast로 표시)
-  // webconsolejs["common/util"].changePage("MciMng", urlParamMap)
-  window.location = "/webconsole/operations/manage/workloads/infraworkloads"
+    timer = setTimeout(() => navigate('timeout'), MCI_DYNAMIC_NAV_FALLBACK_MS);
+
+    webconsolejs["common/api/http"].commonAPIPost(
+      controller,
+      data,
+      undefined,
+      {
+        ...tracked.httpOptions,
+        silentErrors: true,
+        onUploadProgress: (e) => {
+          // total 을 모르면(lengthComputable=false) 완료 판정을 하지 않고 응답/타임아웃에 맡긴다
+          if (e && e.total > 0 && e.loaded >= e.total && !graceTimer && !settled) {
+            graceTimer = setTimeout(() => navigate('uploaded'), MCI_DYNAMIC_NAV_GRACE_MS);
+          }
+        },
+      }
+    ).then(
+      (response) => {
+        // 응답 없이 끝나면(세션 만료 → commonAPIPost 가 로그인 화면으로 보냄) 목록으로 덮어 이동하지 않는다
+        if (response) navigate('response');
+        else if (!settled) { settled = true; stopTimers(); resolve({ navigated: false, reason: 'error' }); }
+      },
+      (error) => fail(error)
+    );
+  });
 }
 
 // Expert 모드 Create Infra — 비-dynamic PostInfra(model.InfraReq). Spec/Image 자동탐색을 하지
