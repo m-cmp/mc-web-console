@@ -1535,9 +1535,10 @@ export async function createMciDynamic() {
 }
 
 // Expert 모드 Create Infra — PostInfra(model.InfraReq) 직접 배포.
-// mciStatic()이 fire-and-forget으로 요청을 쏘고 자체적으로 navigate하므로 여기서는 await하지 않는다
-// (dynamic 경로의 createMciDynamic()이 mciDynamic()을 호출하는 방식과 동일).
-// Disk Attach 오케스트레이션(scheduleDiskAttachForConfigs)은 dataDiskIds 미지원 범위라 호출하지 않는다.
+// mciStatic()은 mciDynamic()과 같이 요청 본문 전송 완료(또는 성공 응답)를 확인한 뒤 목록으로 이동하고,
+// 이동 전에 에러 응답이 오면 머무르며 알린다. 진행 중 재호출(이중 클릭)은 무시한다.
+// Disk Attach 오케스트레이션(scheduleDiskAttachForConfigs)은 dataDiskIds 미지원 범위라 호출하지 않는다
+// (그래서 beforeNavigate 로 옮길 이동 전 처리가 없다).
 async function createMciStatic() {
 	if (!validateNodeGroupNamesBeforeDeploy()) return;
 
@@ -1558,7 +1559,7 @@ async function createMciStatic() {
 
 	const deployLabels = getInfraDeployLabels();
 
-	webconsolejs["common/api/services/infra_api"].mciStatic(
+	await webconsolejs["common/api/services/infra_api"].mciStatic(
 		mciName, mciDesc, Express_Server_Config_Arr, selectedNsId, policyOnPartialFailure, deployLabels
 	);
 }
