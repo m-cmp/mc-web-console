@@ -2,6 +2,8 @@ package actions
 
 import (
 	"net/http"
+	"path"
+	"strings"
 
 	"front/middleware"
 
@@ -43,6 +45,12 @@ func App() *echo.Echo {
 
 		// Recover middleware
 		app.Use(echomiddleware.Recover())
+
+		// Gzip for pages and static assets (application.css ~1MB, application.js ~1.3MB).
+		app.Use(echomiddleware.GzipWithConfig(echomiddleware.GzipConfig{
+			Skipper:   skipGzip,
+			MinLength: 1024,
+		}))
 
 		// Custom auth middleware (applied globally, skipped for specific routes)
 		app.Use(middleware.IsTokenExistMiddleware)
@@ -113,4 +121,20 @@ func readyz(c echo.Context) error {
 	return c.JSON(http.StatusOK, map[string]interface{}{
 		"status": "OK",
 	})
+}
+
+// skipGzip leaves out responses that must not or need not be compressed again:
+//   - /api: a reverse proxy that passes the upstream response (and any
+//     Content-Encoding it already has) through unchanged.
+//   - fonts and images that are already compressed formats.
+func skipGzip(c echo.Context) bool {
+	p := c.Request().URL.Path
+	if strings.HasPrefix(p, "/api/") {
+		return true
+	}
+	switch strings.ToLower(path.Ext(p)) {
+	case ".woff", ".woff2", ".png", ".jpg", ".jpeg", ".gif", ".ico":
+		return true
+	}
+	return false
 }

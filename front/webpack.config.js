@@ -150,7 +150,10 @@ const configurator = {
         },
         { test: /\.tsx?$/, use: "ts-loader", exclude: /node_modules/},
         { test: /\.jsx?$/,loader: "babel-loader",exclude: /node_modules/ },
-        { test: /\.(woff|woff2|ttf|svg)(\?v=\d+\.\d+\.\d+)?$/,use: "url-loader"},
+        // Inline only small files. Without a limit every font (Inter, tabler-icons
+        // woff2/woff/ttf) was base64-encoded into application.css (~12MB); larger
+        // files now fall back to file-loader and are emitted as separate hashed files.
+        { test: /\.(woff|woff2|ttf|svg)(\?v=\d+\.\d+\.\d+)?$/,use: { loader: "url-loader", options: { limit: 8192 } }},
         { test: /\.eot(\?v=\d+\.\d+\.\d+)?$/,use: "file-loader" },
         { test: /\.go$/, use: "gopherjs-loader"},
         { test: /\.(png|jpg|gif|ico)$/, use: "file-loader" }
