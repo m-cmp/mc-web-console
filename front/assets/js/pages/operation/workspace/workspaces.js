@@ -197,12 +197,6 @@ function initWorkspacesUsersInfoTable() {
       visible: true
     },
     {
-      title: "Approved",
-      field: "enabled",
-      formatter: userEnabledFormatter,
-      visible: true
-    },
-    {
       title: "Department",
       field: "department",
       visible: true
@@ -230,15 +224,12 @@ function initWorkspacesUsersInfoTable() {
     checked_userRolemapping_array = data
   });
 }
-function userEnabledFormatter(data) {
-  var userinfo = data.getData()
-  var html = ""
-  if (userinfo.enabled) {
-    html = `<td><span class="badge bg-success me-1"></span> Approved</td>`
-  } else {
-    html = `<td><span class="badge bg-secondary me-1"></span> Not Approved</td>`
-  }
-  return html;
+// listUsersAndRolesByWorkspaces 응답:
+// { responseData: [ { user_id, username, role_id, role_name, workspace_id, workspace_name, created_at }, ... ] }
+// workspace 멤버 할당에는 승인(Approved) 개념이 없어 승인 열을 두지 않는다.
+function toWorkspaceMappingArray(resp) {
+  const mappingData = resp && resp.responseData ? resp.responseData : resp;
+  return Array.isArray(mappingData) ? mappingData : [];
 }
 function userNameFormatter(data) {
   var userinfo = data.getData()
@@ -518,22 +509,17 @@ async function setWokrspaceTableData() {
   var tableListData = [];
   for (const workspace of listData.wsList) {
     var respWorkspaceRoleMappingList = await webconsolejs["common/api/services/workspace_api"].getWorkspaceUserRoleMappingListByWorkspaceId(workspace.id);
-    var userCount = 0
-    var roleCountArr = new Set();
-    if (respWorkspaceRoleMappingList.userinfo) {
-      respWorkspaceRoleMappingList.userinfo.forEach(function (wsmapping) {
-        userCount++
-        roleCountArr.add(wsmapping.role.name)
-      })
-    }
+    var mappingArray = toWorkspaceMappingArray(respWorkspaceRoleMappingList);
+    var userIds = new Set(mappingArray.map(m => m.user_id || m.username).filter(Boolean));
+    var roleIds = new Set(mappingArray.map(m => m.role_id || m.role_name).filter(Boolean));
     tableListData.push({
       name: workspace.name,
       id: workspace.id,
       description: workspace.description,
       created_at: workspace.created_at,
       updated_at: workspace.updated_at,
-      userCount: userCount,
-      roleCount: roleCountArr.size
+      userCount: userIds.size,
+      roleCount: roleIds.size
     })
   };
   workspacesListTable.setData(tableListData)
@@ -743,10 +729,7 @@ function setWokrspaceProjectsTableData(projects) {
 
 async function setWokrspaceUserTableData(wsId) {
   var userRoleMappingList = await webconsolejs["common/api/services/workspace_api"].getWorkspaceUserRoleMappingListByWorkspaceId(wsId);
-
-  // API 응답: UserWorkspaceRole 배열 [ { user_id, workspace_id, role_id, username, workspace_name, role_name }, ... ]
-  const mappingData = userRoleMappingList.responseData || userRoleMappingList;
-  const mappingArray = Array.isArray(mappingData) ? mappingData : []
+  const mappingArray = toWorkspaceMappingArray(userRoleMappingList);
 
   var userTableData = mappingArray.map(userInfo => ({
     id: userInfo.user_id,
@@ -754,9 +737,6 @@ async function setWokrspaceUserTableData(wsId) {
     name: userInfo.username,
     role: userInfo.role_name,
     role_id: userInfo.role_id,
-    // TODO: Approved(enabled) 항목은 workspace 초대/수락 기능 추가 시 반영
-    //       사용자를 workspace에 초대(invited)하고 초대받은 사용자가 수락(accepted)하는 상태값 표시
-    //       현재 해당 상태 필드 미제공 (listUsersAndRolesByWorkspaces 응답에 없음)
   }))
   workspacesUserInfo.setData(userTableData)
 }
