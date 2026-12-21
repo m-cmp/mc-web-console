@@ -32,7 +32,7 @@ mc-web-console is one subsystem of the M-CMP platform. It depends on **mc-iam-ma
 For a new environment, use [mc-admin-cli](https://github.com/m-cmp/mc-admin-cli)'s `installAll.sh` — it is the **unified installer** for the whole M-CMP platform (mc-infra-manager/cb-tumblebug, mc-iam-manager, mc-web-console, and the rest of the microservices) and brings everything up together via Docker Compose, including seeding mc-iam-manager's menu/role data from this repo.
 
 ```bash
-git clone https://github.com/m-cmp/mc-admin-cli.git -b v1.0
+git clone https://github.com/m-cmp/mc-admin-cli.git -b v1.0.0
 cd mc-admin-cli/conf/docker/conf/mc-iam-manager
 cp .env.setup .env   # edit: platform admin ID/password and other REQUIRE-marked values
 cd ../../../../bin
