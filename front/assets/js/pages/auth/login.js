@@ -1,4 +1,28 @@
+// login.js 는 login.html 이 따로 불러오는 공통 번들의 전역 모듈을 쓴다.
+// 그중 하나라도 네트워크 오류 등으로 로드되지 않으면, 로그인 API 는 성공한 뒤
+// 토큰 저장 단계에서 "Cannot read properties of undefined" 로 멈춘다(WEB-BUG-162).
+// 로그인 요청 전에 확인해서 새로고침을 안내한다.
+const REQUIRED_MODULES = [
+    "common/api/http",
+    "common/cookie/authcookie",
+    "common/storage/localstorage",
+    "common/storage/sessionstorage",
+];
+
+function missingModules() {
+    if (typeof webconsolejs === "undefined") {
+        return REQUIRED_MODULES;
+    }
+    return REQUIRED_MODULES.filter(name => !webconsolejs[name]);
+}
+
 document.getElementById("loginbtn").addEventListener('click',async function () {
+    const missing = missingModules();
+    if (missing.length > 0) {
+        console.error("Login page scripts not loaded:", missing);
+        alert("The page did not load completely. Please refresh the page and try again.");
+        return;
+    }
     const data ={
         "request":{
             "id":document.getElementById("id").value,
