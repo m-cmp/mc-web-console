@@ -30,6 +30,7 @@ services:
     version: 0.7.5
     baseurl: http://mc-observability-manager:18080
     auth:
+      type: bearer
   mc-observability-fe:
     version: main
     baseurl: http://mc-observability-front:18081
@@ -53,7 +54,8 @@ services:
   mc-cost-optimizer:
     version: main
     baseurl: http://cost_optimizer_url:18082
-    auth: null
+    auth:
+      type: bearer
   mc-cost-optimizer-fe:
     version: main
     baseurl: http://cost_optimizer_fe_url:7780
